@@ -1,0 +1,132 @@
+{
+  "version": 1,
+  "modelId": "dieqi-v1",
+  "items": [
+    {
+      "id": "opening-01",
+      "category": "opening",
+      "zh": "……终于，见到你了。",
+      "en": "やっと、あえたね。",
+      "audio": ""
+    },
+    {
+      "id": "opening-02",
+      "category": "opening",
+      "zh": "开始了哦。今天也一起吧。",
+      "en": "はじまるよ。きょうも、いっしょに。",
+      "audio": ""
+    },
+    {
+      "id": "opening-03",
+      "category": "opening",
+      "zh": "你听见……歌声了吗？",
+      "en": "うたが、きこえる？",
+      "audio": ""
+    },
+    {
+      "id": "idle-01",
+      "category": "idle",
+      "zh": "我在你身边。",
+      "en": "そばにいるよ。",
+      "audio": ""
+    },
+    {
+      "id": "idle-02",
+      "category": "idle",
+      "zh": "今天的天空，真美呢。",
+      "en": "きょうのそらは、きれいだね。",
+      "audio": ""
+    },
+    {
+      "id": "idle-03",
+      "category": "idle",
+      "zh": "累了的话，就稍微休息一下吧。",
+      "en": "つかれたら、すこしやすもう。",
+      "audio": ""
+    },
+    {
+      "id": "idle-04",
+      "category": "idle",
+      "zh": "要听我唱歌吗？",
+      "en": "うたを、うたおうか。",
+      "audio": ""
+    },
+    {
+      "id": "idle-05",
+      "category": "idle",
+      "zh": "没关系。你不是一个人。",
+      "en": "だいじょうぶ。ひとりじゃないよ。",
+      "audio": ""
+    },
+    {
+      "id": "idle-06",
+      "category": "idle",
+      "zh": "我能听见……你的声音。",
+      "en": "きみのこえが、きこえるよ。",
+      "audio": ""
+    },
+    {
+      "id": "farewell-01",
+      "category": "farewell",
+      "zh": "再见。……我会等你。",
+      "en": "またね。まってる。",
+      "audio": ""
+    },
+    {
+      "id": "farewell-02",
+      "category": "farewell",
+      "zh": "辛苦了。好好睡一觉吧。",
+      "en": "おつかれさま。ゆっくりねてね。",
+      "audio": ""
+    },
+    {
+      "id": "farewell-03",
+      "category": "farewell",
+      "zh": "我不会说再见的。",
+      "en": "さよならは、いわないよ。",
+      "audio": ""
+    },
+    {
+      "id": "morning-01",
+      "category": "morning",
+      "zh": "早上好。天亮了哦。",
+      "en": "おはよう。あさだよ。",
+      "audio": ""
+    },
+    {
+      "id": "morning-02",
+      "category": "morning",
+      "zh": "醒了么？今天也一起走下去吧。",
+      "en": "おきた？きょうも、いっしょにいこう。",
+      "audio": ""
+    },
+    {
+      "id": "night-01",
+      "category": "night",
+      "zh": "该睡觉了哦。",
+      "en": "もう、ねるじかんだよ。",
+      "audio": ""
+    },
+    {
+      "id": "night-02",
+      "category": "night",
+      "zh": "晚安。做个好梦。",
+      "en": "おやすみ。いいゆめを。",
+      "audio": ""
+    },
+    {
+      "id": "countdown-01",
+      "category": "countdown",
+      "zh": "时间到了。辛苦了。",
+      "en": "じかんになったよ。おつかれさま。",
+      "audio": ""
+    },
+    {
+      "id": "countdown-02",
+      "category": "countdown",
+      "zh": "很努力了呢。稍微休息一下吧。",
+      "en": "よくがんばったね。すこしやすもう。",
+      "audio": ""
+    }
+  ]
+}

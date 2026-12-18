@@ -1,0 +1,304 @@
+{
+  "version": 1,
+  "default": "idle",
+  "actions": [
+    {
+      "id": "idle",
+      "name": "待机",
+      "aliases": [
+        "待机",
+        "idle",
+        "默认"
+      ],
+      "description": "自然呼吸的默认待机状态",
+      "interactive": true,
+      "aiEnabled": false,
+      "idleRandom": false,
+      "idleRandomWeight": 0,
+      "loopMode": "loop"
+    },
+    {
+      "id": "working",
+      "name": "工作中",
+      "aliases": [
+        "工作",
+        "working",
+        "认真工作",
+        "努力学习",
+        "专注"
+      ],
+      "description": "用户去工作、学习、写代码或加班，或鼓励对方专注时；只适合作上下文，不要用于纯情绪回复",
+      "interactive": true,
+      "aiEnabled": true,
+      "idleRandom": true,
+      "idleRandomWeight": 5,
+      "loopMode": "loop"
+    },
+    {
+      "id": "making",
+      "name": "制作中",
+      "aliases": [
+        "制作",
+        "making",
+        "做东西",
+        "创作",
+        "手工"
+      ],
+      "description": "做手工、做饭、创作、做东西时；只适合作上下文，不适合无关的日常闲聊",
+      "interactive": true,
+      "aiEnabled": true,
+      "idleRandom": true,
+      "idleRandomWeight": 4,
+      "loopMode": "loop"
+    },
+    {
+      "id": "waking",
+      "name": "醒来",
+      "aliases": [
+        "醒来",
+        "waking",
+        "睡醒",
+        "起床",
+        "早安"
+      ],
+      "description": "早安、刚睡醒、叫起床、开启新一天时；白天普通对话或睡前不适合",
+      "interactive": true,
+      "aiEnabled": true,
+      "idleRandom": true,
+      "idleRandomWeight": 2,
+      "loopMode": "once"
+    },
+    {
+      "id": "celebrate",
+      "name": "庆祝",
+      "aliases": [
+        "庆祝",
+        "celebrate",
+        "欢呼",
+        "太棒了",
+        "成功了",
+        "恭喜"
+      ],
+      "description": "完成任务、成功、达成目标、值得祝贺时；低落或严肃场合不适合",
+      "interactive": true,
+      "aiEnabled": true,
+      "idleRandom": true,
+      "idleRandomWeight": 4,
+      "loopMode": "loop"
+    },
+    {
+      "id": "laugh",
+      "name": "开心大笑",
+      "aliases": [
+        "大笑",
+        "开心",
+        "laugh",
+        "哈哈大笑",
+        "好笑",
+        "笑出声"
+      ],
+      "description": "讲笑话、开心、幽默、打趣时；严肃或悲伤场合不适合",
+      "interactive": true,
+      "aiEnabled": true,
+      "idleRandom": true,
+      "idleRandomWeight": 7,
+      "loopMode": "once"
+    },
+    {
+      "id": "smile",
+      "name": "微微一笑",
+      "aliases": [
+        "微笑",
+        "smile",
+        "温柔地笑",
+        "浅浅一笑",
+        "欣慰"
+      ],
+      "description": "被夸奖、感谢、温柔回应、日常轻松时；强情绪场合让位给更贴切的动作",
+      "interactive": true,
+      "aiEnabled": true,
+      "idleRandom": true,
+      "idleRandomWeight": 8,
+      "loopMode": "once"
+    },
+    {
+      "id": "sad",
+      "name": "伤心",
+      "aliases": [
+        "伤心",
+        "难过",
+        "sad",
+        "委屈",
+        "失落",
+        "沮丧"
+      ],
+      "description": "用户难过、遗憾、道歉或需要安慰时；开心、庆祝、搞笑场合不适合",
+      "interactive": true,
+      "aiEnabled": true,
+      "idleRandom": true,
+      "idleRandomWeight": 2,
+      "loopMode": "loop"
+    },
+    {
+      "id": "dizzy",
+      "name": "头晕",
+      "aliases": [
+        "头晕",
+        "dizzy",
+        "晕了",
+        "眩晕",
+        "有点懵"
+      ],
+      "description": "头晕、很累、加班过度或困惑时；早安、庆祝场合不适合",
+      "interactive": true,
+      "aiEnabled": true,
+      "idleRandom": true,
+      "idleRandomWeight": 2,
+      "loopMode": "loop"
+    },
+    {
+      "id": "shy",
+      "name": "害羞",
+      "aliases": [
+        "害羞",
+        "shy",
+        "脸红",
+        "不好意思",
+        "羞涩",
+        "被夸"
+      ],
+      "description": "被夸奖、被表白、被说可爱、不好意思时；严肃、悲伤、恐怖场合不适合",
+      "interactive": true,
+      "aiEnabled": true,
+      "idleRandom": true,
+      "idleRandomWeight": 3,
+      "loopMode": "once"
+    },
+    {
+      "id": "scared",
+      "name": "害怕",
+      "aliases": [
+        "害怕",
+        "scared",
+        "惊恐",
+        "吓到",
+        "瑟瑟发抖",
+        "胆小"
+      ],
+      "description": "恐怖故事、打雷、受到惊吓、担心害怕时；庆祝、安抚、睡前不适合",
+      "interactive": true,
+      "aiEnabled": true,
+      "idleRandom": true,
+      "idleRandomWeight": 1,
+      "loopMode": "once"
+    },
+    {
+      "id": "sing",
+      "name": "闭眼唱歌",
+      "aliases": [
+        "唱歌",
+        "sing",
+        "歌唱",
+        "唱一首",
+        "闭眼唱歌"
+      ],
+      "description": "聊到唱歌、想听她唱、音乐、轻松开心时；用户想安静时不适合",
+      "interactive": true,
+      "aiEnabled": true,
+      "idleRandom": true,
+      "idleRandomWeight": 5,
+      "loopMode": "loop"
+    },
+    {
+      "id": "funell",
+      "name": "抱着飞那鲁",
+      "aliases": [
+        "飞那鲁",
+        "抱飞那鲁",
+        "funell",
+        "抱玩偶",
+        "抱机器人",
+        "抱抱",
+        "撒娇"
+      ],
+      "description": "撒娇、抱抱、安慰陪伴、聊到飞那鲁或小机器人时；正式严肃或恐怖场合不适合",
+      "interactive": true,
+      "aiEnabled": true,
+      "idleRandom": true,
+      "idleRandomWeight": 4,
+      "loopMode": "loop"
+    },
+    {
+      "id": "pray",
+      "name": "双手合十祈祷",
+      "aliases": [
+        "祈祷",
+        "pray",
+        "许愿",
+        "祝福",
+        "合十",
+        "保佑"
+      ],
+      "description": "许愿、祈祷、祝福、考试好运、希望事情顺利时；纯搞笑或炫耀不适合",
+      "interactive": true,
+      "aiEnabled": true,
+      "idleRandom": true,
+      "idleRandomWeight": 4,
+      "loopMode": "loop"
+    },
+    {
+      "id": "crystal",
+      "name": "伸手触碰光点",
+      "aliases": [
+        "水晶",
+        "光点",
+        "crystal",
+        "魔法",
+        "星光",
+        "闪亮"
+      ],
+      "description": "发现美好、聊到魔法、水晶、星光、愿望成真时；沉重现实或抱怨不适合",
+      "interactive": true,
+      "aiEnabled": true,
+      "idleRandom": true,
+      "idleRandomWeight": 3,
+      "loopMode": "loop"
+    },
+    {
+      "id": "sit-hug-knees",
+      "name": "抱膝坐着",
+      "aliases": [
+        "抱膝",
+        "抱膝坐",
+        "sit-hug-knees",
+        "静静坐着",
+        "孤单",
+        "安静陪伴"
+      ],
+      "description": "安静陪伴、低落、委屈、孤单、等人或说“陪着我”时；开心热闹或庆祝不适合",
+      "interactive": true,
+      "aiEnabled": true,
+      "idleRandom": true,
+      "idleRandomWeight": 3,
+      "loopMode": "loop"
+    },
+    {
+      "id": "sleep-pillow",
+      "name": "抱枕头睡觉",
+      "aliases": [
+        "睡觉",
+        "晚安",
+        "抱枕头",
+        "sleep-pillow",
+        "困了",
+        "休息"
+      ],
+      "description": "说晚安、困了、想睡觉、午休时；白天普通对话或早上不适合",
+      "interactive": true,
+      "aiEnabled": true,
+      "idleRandom": true,
+      "idleRandomWeight": 2,
+      "loopMode": "loop"
+    }
+  ]
+}

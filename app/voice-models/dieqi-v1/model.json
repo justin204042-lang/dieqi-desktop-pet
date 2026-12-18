@@ -1,0 +1,12 @@
+{
+  "id": "dieqi-v1",
+  "displayName": "蝶祈",
+  "engine": "piper",
+  "modelFile": "model.onnx",
+  "configFile": "model.onnx.json",
+  "apiUrl": "http://127.0.0.1:9881",
+  "referenceAudio": "reference.wav",
+  "referenceText": "reference.txt",
+  "referenceLanguage": "ja",
+  "targetLanguage": "ja"
+}
