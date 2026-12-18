@@ -949,8 +949,8 @@ function Get-DefaultPetProfile {
 {
   "name": "蝶祈",
   "appTitle": "蝶祈桌宠",
-  "version": "2.0.1",
-  "versionLabel": "v2.0.1",
+  "version": "2.0.2",
+  "versionLabel": "v2.0.2",
   "dataDirectory": "DieqiDesktopPet",
   "tempFilePrefix": "dieqi",
   "voicePort": 9881,
@@ -9019,6 +9019,9 @@ if ($ConversationSmokeTest) {
     $script:SettingsDirectory = Join-Path $PSScriptRoot "voice-runtime\smoke-settings"
     [System.IO.Directory]::CreateDirectory($script:SettingsDirectory) | Out-Null
     $script:ChatHistoryPath = Join-Path $script:SettingsDirectory "chat-history.json"
+    $script:SettingsPath = Join-Path $script:SettingsDirectory "settings.json"
+    $script:TodosPath = Join-Path $script:SettingsDirectory "todos.json"
+    $script:RemindersPath = Join-Path $script:SettingsDirectory "reminders.json"
     $script:AiConfig = Load-AiConfig
     Load-VoiceLibrary
     Load-ChatHistory
@@ -9093,6 +9096,9 @@ if ($QuickChatSmokeTest) {
     $script:SettingsDirectory = Join-Path $PSScriptRoot "voice-runtime\smoke-settings"
     [System.IO.Directory]::CreateDirectory($script:SettingsDirectory) | Out-Null
     $script:ChatHistoryPath = Join-Path $script:SettingsDirectory "chat-history.json"
+    $script:SettingsPath = Join-Path $script:SettingsDirectory "settings.json"
+    $script:TodosPath = Join-Path $script:SettingsDirectory "todos.json"
+    $script:RemindersPath = Join-Path $script:SettingsDirectory "reminders.json"
     $script:AiConfig = Load-AiConfig
     Load-ChatHistory
     $script:VoiceEnabled = $false
@@ -9210,6 +9216,9 @@ if ($IdleSpeechSmokeTest) {
     $script:SettingsDirectory = Join-Path $PSScriptRoot "voice-runtime\smoke-settings"
     [System.IO.Directory]::CreateDirectory($script:SettingsDirectory) | Out-Null
     $script:ChatHistoryPath = Join-Path $script:SettingsDirectory "chat-history.json"
+    $script:SettingsPath = Join-Path $script:SettingsDirectory "settings.json"
+    $script:TodosPath = Join-Path $script:SettingsDirectory "todos.json"
+    $script:RemindersPath = Join-Path $script:SettingsDirectory "reminders.json"
     $script:AiConfig = Load-AiConfig
     Load-VoiceLibrary
     if (@(Get-VoiceLibraryEntries -Category "idle").Count -eq 0) {

@@ -1,7 +1,7 @@
 ; 蝶祈桌宠 - Inno Setup 安装脚本
 ; 编译：ISCC.exe /DAppVersion=2.0.0 installer\DieqiPet.iss
 #ifndef AppVersion
-  #define AppVersion "2.0.1"
+  #define AppVersion "2.0.2"
 #endif
 #define MyAppName "蝶祈桌宠"
 #define MyAppPublisher "Justin"
