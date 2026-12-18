@@ -2,7 +2,7 @@
 
 独立 Windows 桌面宠物：本地离线语音 + AI 对话 + 17 套动作 + 安装包 + GitHub Releases 自动更新。
 
-**快速使用：** 双击 `dist\DieqiPet-Setup-2.0.0.exe` 安装，之后双击桌面「蝶祈桌宠」。完整操作见 [使用说明.md](使用说明.md)。
+**快速使用：** 双击 `dist\DieqiPet-Setup-2.0.1.exe` 安装，之后双击桌面「蝶祈桌宠」。完整操作见 [使用说明.md](使用说明.md)。
 
 ## 功能
 
@@ -112,11 +112,11 @@ Remove-Item Env:DIEQI_CHAT_SMOKE_PROMPT, Env:DIEQI_CHAT_SMOKE_EXPECT_ACTION
 
 - 版本唯一来源：`app\VERSION`（`Get-AppVersion` 优先读取它；用户配置里的旧版本号不会造成更新循环）。`scripts\set-version.ps1 -Version x.y.z` 会同步更新 `VERSION`、模板 profile、主脚本内置默认档案和 `.iss` 默认值。
 - `updater.ps1`：
-  1. `GET https://api.github.com/repos/<owner>/<repo>/releases/latest`；
-  2. 读取 Release 的 `latest.json` 资产（`version`、`notes`、`installer.name`、`installer.sha256`、`installer.size`）；
+  1. 直接下载 `https://github.com/<owner>/<repo>/releases/latest/download/latest.json`（静态资产地址，不调用 `api.github.com`，不受匿名 60 次/小时限流影响）；
+  2. 读取清单（`version`、`tag`、`notes`、`installer.name`、`installer.sha256`、`installer.size`）；
   3. 版本比较（语义化数值比较）；
-  4. 下载 `DieqiPet-Setup-<version>.exe` 到 `%LOCALAPPDATA%\DieqiDesktopPet\updates\<version>\`，校验 SHA-256 与大小；
-  5. 更新 worker 等待主进程退出 → 停语音服务 → 运行安装包 `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /FORCECLOSEAPPLICATIONS /CURRENTUSER` → 重新启动 `DieqiPet.exe`。
+  4. 从 `https://github.com/<owner>/<repo>/releases/download/v<version>/DieqiPet-Setup-<version>.exe` 下载到 `%LOCALAPPDATA%\DieqiDesktopPet\updates\<version>\`，校验 SHA-256 与大小；
+  5. 更新 worker 等待主进程退出 → 停语音服务 → 运行安装包 `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /FORCECLOSEAPPLICATIONS /CURRENTUSER` → 清理安装包缓存 → 重新启动 `DieqiPet.exe`。
 - 安装器使用固定 AppId，原地升级，不删除 `%LOCALAPPDATA%\DieqiDesktopPet` 的用户数据；安装包不包含任何用户配置/密钥。
 - 自动检查：启动后 4.5 秒若距离上次检查超过 `update.checkIntervalHours`（默认 24h）则检查；每 24 小时一次。手动：右键 →「检查更新」。GitHub 公开仓库无需 Token。
 - 测试更新检查：设置环境变量 `DESKTOP_PET_UPDATE_FEED` 指向本地 `release.json`（见 `tests\` 或 `_work/tests-update` 示例）；`updater.ps1` 会读取其中的 `latest.json` 与本地安装包 URI。
