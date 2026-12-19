@@ -14,7 +14,7 @@
     "frameIntervalMs": 83
   },
   "ui": {
-    "settingsSubtitle": "连接 AI、设定说话方式，以及安排提醒、声音与作息",
+    "settingsSubtitle": "连接 AI、角色与说话方式，管理记忆、识屏、提醒与声音",
     "personaLabel": "{name}角色设定",
     "personaHint": "角色设定会随每次对话和情境发言一起发送给 AI；这里只写性格、语气与说话方式。",
     "voiceLibraryTitle": "语音库与存储",
@@ -74,6 +74,6 @@
   "actions": {
     "metadataFile": "assets\\actions.json"
   },
-  "version": "2.1.0",
-  "versionLabel": "v2.1.0"
+  "version": "2.2.0",
+  "versionLabel": "v2.2.0"
 }
