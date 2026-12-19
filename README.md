@@ -2,15 +2,17 @@
 
 独立 Windows 桌面宠物：本地离线语音 + AI 对话 + 17 套动作 + 安装包 + GitHub Releases 自动更新。
 
-**快速使用：** 双击 `dist\DieqiPet-Setup-2.0.3.exe` 安装，之后双击桌面「蝶祈桌宠」。完整操作见 [使用说明.md](使用说明.md)。
+**快速使用：** 双击 `dist\DieqiPet-Setup-2.1.0.exe` 安装，之后双击桌面「蝶祈桌宠」。完整操作见 [使用说明.md](使用说明.md)。
 
 ## 功能
 
 - 桌面常驻：透明无边框窗口、拖动记忆、滚轮缩放、置顶、托盘菜单、散步。
 - 动作：待机/idle、working、making、waking、celebrate、laugh、smile、sad、dizzy、shy、scared、sing、funell、pray、crystal、sit-hug-knees、sleep-pillow（共 17 套帧；散步复用 idle）。
 - 双击切换动作、右键「动作」菜单、**可开关的空闲随机动作（默认每 3 分钟）**、AI 按回复内容智能选动作（见下）。
-- AI 对话（DeepSeek / OpenAI 兼容接口，流式由本机 Python helper 同步请求，默认 60s 超时）；日语假名原文 + 括号中文译文；本地 Piper 日语语音。
-- 待办、提醒、专注倒计时、早晚提醒、空闲语音。
+- AI 对话（OpenAI 兼容接口，由本机 Python helper 请求）；日语假名原文 + 中文译文；本地 Piper 日语语音。
+- **统一 AI 情境发言**：开机/道别、空闲搭话、早晚问候、提醒/倒计时确认与到点提醒，全部由 AI 按角色设定 + 当下情境临时生成双语台词，不再使用预置台词、不再提前缓存台词或音频。
+- 待办、提醒、专注倒计时、早晚作息提醒。
+- 设置窗按任务分为「AI 与角色 / 语言与输出 / 行为与提醒 / 声音与存储 / 高级参数」；右键菜单按「互动工具 / 桌宠行为 / 设置与声音 / 外观 / 系统」排序，统一入口为「设置…」。
 - 安装/卸载、自动更新（GitHub Releases + SHA-256 校验 + 静默升级重启）。
 
 ## 目录结构
@@ -26,11 +28,10 @@
 │  ├─ assets/frames/<id>/   # 320×320 RGBA PNG 帧序列（60 或 72 帧）
 │  ├─ assets/actions.json   # 动作元数据（可增删，动态发现）
 │  ├─ config/               # 模板配置（不含 API Key）
-│  ├─ voice-library/        # 语音库种子（18 条台词）
 │  ├─ voice-lite/           # tts_server.py + 蒸馏模型 model.onnx/.onnx.json
 │  ├─ voice-models/dieqi-v1/model.json
 │  ├─ runtime/              # 便携 Python 3.10 + piper-tts（.gitignore，不提交 Git）
-│  └─ voice-training/       # chat_request.py、reminder_gen.py（仅标准库）
+│  └─ voice-training/       # chat_request.py、context_speech.py（仅标准库）
 ├─ installer/               # Inno Setup 脚本、启动器 launcher.cs、图标、中文语言文件
 ├─ scripts/                 # build / release / set-version / scan-secrets / import-action
 ├─ tests/                   # 测试说明与运行脚本
@@ -54,8 +55,9 @@ pwsh -NoProfile -STA -ExecutionPolicy Bypass -File .\app\dieqi-pet.ps1 -ActionDi
 pwsh -NoProfile -STA -ExecutionPolicy Bypass -File .\app\dieqi-pet.ps1 -ActionSmokeTest
 pwsh -NoProfile -STA -ExecutionPolicy Bypass -File .\app\dieqi-pet.ps1 -SmokeTest
 pwsh -NoProfile -STA -ExecutionPolicy Bypass -File .\app\dieqi-pet.ps1 -CommandParseTest
+pwsh -NoProfile -STA -ExecutionPolicy Bypass -File .\app\dieqi-pet.ps1 -ContextSpeechTest
 # 其余：VoiceSmokeTest / IdleSpeechSmokeTest / SettingsSmokeTest / TodoSmokeTest /
-#       ReminderSmokeTest / DialogSmokeTest / VoiceLibrarySmokeTest / CountdownBubbleSmokeTest
+#       ReminderSmokeTest / DialogSmokeTest / CountdownBubbleSmokeTest
 ```
 
 真实 AI 联调测试（会消耗你的 API 额度，使用本机 `%LOCALAPPDATA%\DieqiDesktopPet\config` 的配置；不会打印 Key）：
@@ -69,6 +71,12 @@ $env:DIEQI_CHAT_SMOKE_PROMPT = "我想听你唱歌，请用一句话回答我。
 $env:DIEQI_CHAT_SMOKE_EXPECT_ACTION = "sing"
 pwsh -NoProfile -STA -ExecutionPolicy Bypass -File .\app\dieqi-pet.ps1 -ConversationSmokeTest
 Remove-Item Env:DIEQI_CHAT_SMOKE_PROMPT, Env:DIEQI_CHAT_SMOKE_EXPECT_ACTION
+
+# 全部 11 种情境的 AI 双语台词生成 + 气泡渲染（真实 API；不朗读）
+pwsh -NoProfile -STA -ExecutionPolicy Bypass -File .\app\dieqi-pet.ps1 -ContextSpeechSmokeTest
+
+# 指令/弹窗 → 提醒/倒计时 → 到点 全链路（真实 API + 真实 Piper 语音，隔离数据）
+pwsh -NoProfile -STA -ExecutionPolicy Bypass -File .\app\dieqi-pet.ps1 -InteractionSpeechSmokeTest
 ```
 
 ## 动作库与智能识别
@@ -83,13 +91,33 @@ Remove-Item Env:DIEQI_CHAT_SMOKE_PROMPT, Env:DIEQI_CHAT_SMOKE_EXPECT_ACTION
 
 ### 空闲随机动作（开关 + 间隔）
 
-- 设置位置：右键 →「AI 接口设置」→ 窗口底部「空闲时随机播放动作」；右键菜单也有同名开关，可直接开关。
+- 设置位置：右键 →「设置…」→「行为与提醒」→「空闲时随机播放动作」；右键菜单也有同名开关，可直接开关。
 - 默认**开启，每 3 分钟**随机播放一个动作；间隔可在 1–120 分钟之间调整，保存后从当前时刻重新计时。
 - 与基础动作解耦：即使常驻基础动作是「微微一笑」等非 `idle` 动作，到点也会临时随机播放一个动作，播放完回到该基础动作。以前要求基础动作必须是 `idle`，导致选了其他基础动作后随机动作被静默关闭，这是本次修复的核心问题。
 - 聊天/气泡显示、拖拽、主动散步、快捷输入或任何应用内窗口打开时不会打断；到点后若正忙则先等待，空闲后立即播放。
 - 关闭开关或重启前保持关闭时不会自动播放；关闭只影响随机动作，AI 回复动作与双击/菜单换动作不受影响。
 - 配置持久化在 `%LOCALAPPDATA%\DieqiDesktopPet\settings.json` 的 `idleActionRandomEnabled`、`idleActionIntervalMinutes`（旧版 `pet-profile.json` 里的 22–48 秒字段已废弃，不再读取）。
 - 维护排查：启动前设置环境变量 `DIEQI_ACTION_TRACE=<日志文件路径>`，会把 `SCHEDULE` / `PLAY` / `RESTORE` 写入该文件（默认不设置时不产生日志）；实测记录见 `..\验收资料\蝶祈-v2.0.3-自动随机动作实测.log`。
+
+### 设置与菜单（v2.1.0 信息架构）
+
+- **右键菜单**按用户任务分组：`和我说话… / 待办事项… / 提醒… / 倒计时…` → `动作 ▸ / 立即散步 / 空闲时自动散步 / 空闲时主动说话 / 空闲时随机播放动作` → `设置… / 声音` → 外观（缩小、放大、默认大小）→ `回到右下角 / 始终置顶` → `检查更新 / 版本 / 退出桌宠`。旧名称「AI 接口设置」已改为「设置…」；声音模型导入与清空聊天记录收进设置，不再散落在右键一级菜单。
+- **设置窗**（版本标题/右上角读取 `app\VERSION`，不再被旧用户档案里的 `versionLabel=v1.0` 带偏）：
+  1. **AI 与角色**：API 地址、API Key、模型、角色设定；底部仅此页显示「测试连接」。
+  2. **语言与输出**：说外语 / 只说中文、外语名称、TTS 语言代码、附加要求。
+  3. **行为与提醒**：空闲自动散步 / 主动说话 / 随机动作与间隔（1–120 分钟）；早晨问候与深夜提醒开关、时间；说明所有情境台词由 AI 生成。
+  4. **声音与存储**：声音开关、当前声音模型、导入声音模型、数据目录、打开数据目录、清空聊天记录（需确认）。
+  5. **高级参数**：原「行为参数」的技术项（延迟、自动散步时长/间隔、窗口尺寸等），通常无需修改。
+- 设置窗内所有开关/时间/间隔**只有点「保存」才生效**，点「取消」不会偷偷改动运行状态；右键勾选项仍即时生效并持久化。清空聊天记录只清聊天历史，不动设置/提醒/待办/模型。
+- 旧「提示词 · 回应 · 文案」页与「语音库」入口已移除：不再需要用户逐条填写中文/外语台词。
+
+### AI 情境发言（统一入口 `Request-ContextSpeech`）
+
+- 场景：`opening`（开机问候）、`idle`（空闲主动搭话）、`farewell`（退出告别）、`morning` / `night`（早晚作息）、`reminder_confirm` / `reminder_due`（提醒设置确认/到点）、`countdown_confirm` / `countdown_due`（倒计时确认/到点）、`reminder_missing`（提醒缺内容）、`command_unclear`（指令没听懂）。
+- 每次触发时，PowerShell 组装 system prompt（角色设定 + 与聊天相同的双语输出格式 + 场景规则）和 user prompt（当前日期/时间/事件/提醒内容或时长/最近对话摘录）；`voice-training\context_speech.py` 调 AI，确保外语与中文都齐全（缺哪边就再翻译一次），返回 `{zh, en}`；随后复用 `Speak-Text` → Piper 现场合成 → 气泡逐字显示。**不预生成、不缓存台词或音频**；提醒对象里也不再提前写 `en/audio`。
+- 统一的队列 `Request-ContextSpeech` / `Invoke-ContextSpeechQueue`：同一时刻只有一条情境发言占用气泡与声卡；聊天进行中时等待；提醒到点/确认优先于空闲搭话；用户发送新消息时，正在生成的随机搭话/问候让位，提醒与确认会重新排队。
+- **AI 不可用时**（未配置 Key、断网、超时、返回空/格式坏）：提醒/倒计时仍已在本地生效并照常到点；到点提醒与确认显示**中性的系统通知**（如「提醒到点了：喝水（20:30）」「系统通知：已设置提醒 …」），不朗读、不冒充 AI 台词、不写回聊天历史；开机/道别/空闲/早晚等非关键场景保持安静。恢复网络后下一次事件会自动恢复 AI 发言。
+- 排错：`DIEQI_CONTEXT_TRACE=<文件>` 记录 `QUEUE/START/PROCESS/OK/FAIL/YIELD_FOR_CHAT`；`DIEQI_ACTION_TRACE` 仍记录动作排期。默认都不写日志。
 
 ### 添加新动作（无需改代码/提示词/模型）
 
@@ -161,6 +189,7 @@ Remove-Item Env:DIEQI_CHAT_SMOKE_PROMPT, Env:DIEQI_CHAT_SMOKE_EXPECT_ACTION
 
 - 仅支持 Windows 10/11 x64；安装包使用按用户安装，未做代码签名（首次运行可能有 SmartScreen 提示）。
 - 语音为本地 Piper 离线模型：蝶祈日语模型只接受假名，输出汉字会被清理；当前语速偏慢属于模型特性。
+- 所有“桌宠说的话”都由 AI 现场生成，因此首次出现要等 AI 回复 + 本地 TTS（通常 2–8 秒，取决于模型与网络）；等待期间显示“...”。AI 不可用时只有中性的系统通知（不朗读），不再准备旧版预置台词兜底。
 - 空闲随机动作只在宠物“没在忙”时播放：聊天气泡、聊天/设置等窗口、快捷输入、拖动、散步期间会顺延；若关闭开关则只保持当前基础动作。
 - 内置测试需 PowerShell 7 验证通过（PS 5.1 在 DSH 构建沙箱中无法执行 `Add-Type`，尚未在本机沙箱外完成全套实测；桌面用户通常自带 PowerShell 7，启动器会优先使用 `pwsh.exe`，否则回退系统 PowerShell 5.1）。
 - 单实例限制仅针对同一 Windows 用户会话。
@@ -168,4 +197,4 @@ Remove-Item Env:DIEQI_CHAT_SMOKE_PROMPT, Env:DIEQI_CHAT_SMOKE_EXPECT_ACTION
 
 ## 测试清单
 
-见 [tests/README.md](tests/README.md)。所有发布前必须至少通过：`ActionCatalogTest`、`ActionDirectiveTest`、`ActionSmokeTest`、`CommandParseTest`、`SmokeTest`、`VoiceSmokeTest`、`IdleSpeechSmokeTest`、`SettingsSmokeTest`、`ConversationSmokeTest`（真实 API 可选，但发布动作/对话变更前建议执行，含至少一个动作预期用例）。
+见 [tests/README.md](tests/README.md)。所有发布前必须至少通过：`ActionCatalogTest`、`ActionDirectiveTest`、`ActionSmokeTest`、`CommandParseTest`、`ContextSpeechTest`、`SmokeTest`、`VoiceSmokeTest`、`IdleSpeechSmokeTest`、`SettingsSmokeTest`、`ConversationSmokeTest`；本轮另需跑 `ContextSpeechSmokeTest` 与 `InteractionSpeechSmokeTest`（真实 API + Piper，验证 11 种情境与弹窗/指令确认/到点全链路）。

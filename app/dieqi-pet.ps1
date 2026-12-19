@@ -3,6 +3,8 @@
     [switch]$ChatSmokeTest,
     [switch]$ConversationSmokeTest,
     [switch]$QuickChatSmokeTest,
+    [switch]$ContextSpeechSmokeTest,
+    [switch]$InteractionSpeechSmokeTest,
     [switch]$IdleSpeechSmokeTest,
     [switch]$VoiceLibrarySmokeTest,
     [switch]$SettingsSmokeTest,
@@ -12,6 +14,7 @@
     [switch]$VoiceSmokeTest,
     [switch]$CommandParseTest,
     [switch]$CountdownBubbleSmokeTest,
+    [switch]$ContextSpeechTest,
     [switch]$ActionCatalogTest,
     [switch]$ActionDirectiveTest,
     [switch]$ActionSmokeTest,
@@ -27,7 +30,7 @@ $ErrorActionPreference = "Stop"
 $script:IsTestMode = @($PSBoundParameters.Keys | Where-Object { $_ -match 'Test$' }).Count -gt 0
 # 除需要真实 AI 配置的对话测试外，所有内置测试默认写入独立测试数据目录，
 # 不会读写用户的正式设置、聊天记录、待办或提醒。
-if ($script:IsTestMode -and -not ($ChatSmokeTest -or $ConversationSmokeTest -or $QuickChatSmokeTest) -and [string]::IsNullOrWhiteSpace($DataDirectory)) {
+if ($script:IsTestMode -and -not ($ChatSmokeTest -or $ConversationSmokeTest -or $QuickChatSmokeTest -or $ContextSpeechSmokeTest -or $InteractionSpeechSmokeTest) -and [string]::IsNullOrWhiteSpace($DataDirectory)) {
     $DataDirectory = Join-Path $PSScriptRoot "voice-runtime\smoke-settings\test-data"
 }
 $script:UpdaterPath = Join-Path $PSScriptRoot "updater.ps1"
@@ -949,8 +952,8 @@ function Get-DefaultPetProfile {
 {
   "name": "蝶祈",
   "appTitle": "蝶祈桌宠",
-  "version": "2.0.3",
-  "versionLabel": "v2.0.3",
+  "version": "2.1.0",
+  "versionLabel": "v2.1.0",
   "dataDirectory": "DieqiDesktopPet",
   "tempFilePrefix": "dieqi",
   "voicePort": 9881,
@@ -967,9 +970,9 @@ function Get-DefaultPetProfile {
     "metadataFile": "assets\\actions.json"
   },
   "ui": {
-    "settingsSubtitle": "连接你的 AI 服务，并定义蝶祈如何说话",
+    "settingsSubtitle": "连接 AI、设定说话方式，以及安排提醒、声音与作息",
     "personaLabel": "{name}角色设定",
-    "personaHint": "每次对话都会发送角色设定；空闲主动说话只播放语音库台词，不调用 AI。",
+    "personaHint": "角色设定会随每次对话和情境发言一起发送给 AI；这里只写性格、语气与说话方式。",
     "voiceLibraryTitle": "语音库与存储",
     "voiceLibrarySubtitle": "管理蝶祈的声音资产与本地存储",
     "chatTitle": "与{name}对话",
@@ -991,7 +994,6 @@ function Get-DefaultPetProfile {
     "reminderEmptySubtitle": "点击右下角「添加提醒」，蝶祈会记住时间，到点轻声唤你"
   },
   "prompts": {
-    "reminderWording": "用户设置了一个定时提醒。请以蝶祈的口吻，结合提醒内容，说一句提醒用户的话。必须只返回严格 JSON，格式固定为 {\"zh\":\"简体中文翻译\",\"en\":\"说出口的日语原文（只能使用平假名和片假名书写，不要出现汉字、不要加引号）\"}。",
     "translateToZh": "把用户提供的文本翻译成简体中文。只输出译文，不要解释。",
     "translateToEn": "把用户提供的文本翻译成日语，只使用平假名和片假名书写，不要出现汉字，只输出译文，不要解释。"
   },
@@ -1002,24 +1004,9 @@ function Get-DefaultPetProfile {
     "extraRequirement": "只能使用平假名和片假名书写，不要出现汉字"
   },
   "replies": {
-    "reminderConfirmed": "好的，{time} 提醒你：{label}。",
-    "reminderConfirmedEn": "いいよ。おぼえたよ。おしらせするね。",
-    "reminderNoLabel": "想让我提醒你什么呢？比如「15 分钟后提醒我喝水」。",
-    "reminderNoLabelEn": "なにをおしらせすればいいかな？",
-    "reminderBubblePending": "已设置提醒：{time} {label}（语音生成中）",
-    "reminderBubble": "已设置提醒：{time} {label}",
-    "countdownDialogStarted": "好的，{minutes} 分钟后我叫你。",
-    "countdownDialogStartedLabeled": "好的，「{label}」{minutes} 分钟，到点我叫你。",
-    "countdownCommandStarted": "好的，「{label}」倒计时 {minutes} 分钟，到点我叫你。",
-    "countdownCommandStartedEn": "{minutes}ふんの、たいまーね。おわったら、よぶね。",
-    "commandNotUnderstood": "嗯…我没太听懂，试试「倒计时 25 分钟」或「15 分钟后提醒我喝水」吧。",
-    "commandNotUnderstoodEn": "ごめんね。よく、わからなかった。",
     "busy": "上一句话还在回应中，请稍等片刻。",
     "connectFailed": "连接失败：{message}",
-    "voiceNotReady": "语音未就绪，本条以文字显示",
-    "farewellFallback": "再见。我会……一直记得你。",
-    "countdownDoneZh": "时间到了。",
-    "countdownDoneEn": "じかんになったよ。おつかれさま。"
+    "voiceNotReady": "语音未就绪，本条以文字显示"
   },
   "behavior": {
     "greetingDelayMs": 900,
@@ -1193,11 +1180,10 @@ function Get-OutputFormatInstruction {
 
 # ===== 应用目录 / 用户数据目录 =====
 # 程序文件只读（安装目录），可变数据（配置、密钥、聊天记录、语音库）都放在
-# %LOCALAPPDATA%\<dataDirectory>。首次运行从安装目录的 config / voice-library
+# %LOCALAPPDATA%\<dataDirectory>。首次运行从安装目录的 config
 # 种子目录复制缺失的文件，升级或卸载程序不会覆盖/删除用户数据。
 $script:AppRoot = $PSScriptRoot
 $script:TemplateConfigDir = Join-Path $PSScriptRoot "config"
-$script:TemplateVoiceLibraryRoot = Join-Path $PSScriptRoot "voice-library"
 
 function Copy-AppDataSeed {
     param([string]$SourceDir, [string]$DestinationDir)
@@ -1252,7 +1238,6 @@ foreach ($secretName in @("deepseek-secret.xml", "deepseek-key.txt", "ai-config.
     }
 }
 $script:VoiceLibraryRoot = Join-Path $script:DataRoot "voice-library"
-Copy-AppDataSeed -SourceDir $script:TemplateVoiceLibraryRoot -DestinationDir $script:VoiceLibraryRoot
 $script:VoiceLibraryPath = Join-Path $script:VoiceLibraryRoot "library.json"
 
 $script:PetProfilePath = Join-Path $script:ConfigDir "pet-profile.json"
@@ -1445,7 +1430,6 @@ $script:CountdownBubbleForm = $null
 $script:CountdownBubbleNameLabel = $null
 $script:CountdownBubbleTimeLabel = $null
 $script:CountdownBubbleTimer = $null
-$script:ReminderTempAudio = @()
 $script:MorningReminderEnabled = $true
 $script:NightReminderEnabled = $true
 $script:MorningReminderTime = "08:30"
@@ -1471,9 +1455,17 @@ $script:TodoCountLabel = $null
 $script:TodoStatusTimer = $null
 $script:PendingReminder = $null
 $script:ReminderCheckTimer = $null
-$script:ReminderGenJobs = @()
-$script:ReminderGenPollTimer = $null
-$script:ReminderGenHelperPath = Join-Path $PSScriptRoot "voice-training\reminder_gen.py"
+# 统一 AI 情境发言：所有会“说出口”的内容（开机/关机、空闲搭话、早晚问候、
+# 提醒/倒计时确认与到点）都按当下情境临时生成，不预生成、不缓存台词。
+$script:ContextSpeechQueue = [System.Collections.ArrayList]::new()
+$script:ContextSpeechJob = $null
+$script:ContextSpeechPollTimer = $null
+$script:ContextSpeechQueueTimer = $null
+$script:ContextSpeechHelperPath = Join-Path $PSScriptRoot "voice-training\context_speech.py"
+$script:ContextSpeechTracePath = [Environment]::GetEnvironmentVariable("DIEQI_CONTEXT_TRACE")
+$script:LastContextSpeechError = ""
+$script:FarewellSpeechStarted = $false
+$script:PendingFarewellClose = $false
 
 $script:Form = [LayeredPetWindow]::new()
 $script:Form.Text = [string]$script:PetProfile["appTitle"]
@@ -1500,6 +1492,15 @@ $script:CloseAfterFarewellTimer = [System.Windows.Forms.Timer]::new()
 $script:CloseAfterFarewellTimer.Interval = 1000
 $script:OpeningGreetingTimer = [System.Windows.Forms.Timer]::new()
 $script:OpeningGreetingTimer.Interval = Get-PetInt "behavior.greetingDelayMs" 900
+$script:ContextSpeechPollTimer = [System.Windows.Forms.Timer]::new()
+$script:ContextSpeechPollTimer.Interval = 180
+$script:ContextSpeechPollTimer.Add_Tick({ Poll-ContextSpeechJob })
+$script:ContextSpeechQueueTimer = [System.Windows.Forms.Timer]::new()
+$script:ContextSpeechQueueTimer.Interval = 650
+$script:ContextSpeechQueueTimer.Add_Tick({
+    try { Invoke-ContextSpeechQueue }
+    catch { Write-ContextSpeechTrace ("QUEUE_ERROR " + $_.Exception.Message) }
+})
 
 $script:Form.add_FrameChanged({
     param([int]$index)
@@ -1602,9 +1603,10 @@ function Load-Reminders {
                     fireDate = $fireDate.ToString("o")
                     time = [string]$r.time
                     text = [string]$r.text
-                    zh = [string]$r.zh
-                    en = [string]$r.en
-                    audio = [string]$r.audio
+                    # 旧版提前缓存的 zh/en/audio 一律不再沿用：到点由 AI 现场生成。
+                    zh = [string]$r.text
+                    en = ""
+                    audio = ""
                     fired = $false
                 }
             }
@@ -3301,14 +3303,83 @@ function New-ProfileFieldsPage {
     return $panel
 }
 
+function Set-SettingsPage {
+    param([int]$Index)
+    $nav = $script:SettingsNav
+    if ($null -eq $nav -or $Index -lt 0 -or $Index -ge $nav.Buttons.Count) { return }
+    for ($i = 0; $i -lt $nav.Buttons.Count; $i++) {
+        $active = ($i -eq $Index)
+        $nav.Pages[$i].Visible = $active
+        $nav.Buttons[$i].BackColor = if ($active) { [System.Drawing.Color]::FromArgb(46, 74, 58) } else { [System.Drawing.Color]::FromArgb(23, 33, 28) }
+        $nav.Buttons[$i].ForeColor = if ($active) { [System.Drawing.Color]::FromArgb(241, 236, 224) } else { [System.Drawing.Color]::FromArgb(167, 158, 139) }
+    }
+    if ($null -ne $nav.TestButton) { $nav.TestButton.Visible = ($Index -eq 0) }
+}
+
+function New-SettingsPagePanel {
+    $panel = [System.Windows.Forms.Panel]::new()
+    $panel.Dock = [System.Windows.Forms.DockStyle]::Fill
+    $panel.AutoScroll = $true
+    $panel.BackColor = [System.Drawing.Color]::FromArgb(31, 45, 38)
+    $panel.Padding = [System.Windows.Forms.Padding]::new(16, 12, 8, 12)
+    return $panel
+}
+
+function New-SettingsSectionTitle {
+    param([string]$Text)
+    $label = [System.Windows.Forms.Label]::new()
+    $label.Text = $Text
+    $label.Font = [System.Drawing.Font]::new("Microsoft YaHei UI", 10.5, [System.Drawing.FontStyle]::Bold)
+    $label.ForeColor = [System.Drawing.Color]::FromArgb(199, 167, 107)
+    $label.AutoSize = $true
+    return $label
+}
+
+function New-SettingsNote {
+    param([string]$Text, [int]$Width = 760, [int]$Height = 64)
+    $note = [System.Windows.Forms.Label]::new()
+    $note.Text = $Text
+    $note.Font = [System.Drawing.Font]::new("Microsoft YaHei UI", 9)
+    $note.ForeColor = [System.Drawing.Color]::FromArgb(167, 158, 139)
+    $note.AutoSize = $false
+    $note.Size = [System.Drawing.Size]::new($Width, $Height)
+    return $note
+}
+
+function Test-ClockTimeValue {
+    param([string]$Value)
+    return ($Value -match '^([01]\d|2[0-3]):[0-5]\d$')
+}
+
+function Get-VoiceModelDisplayName {
+    param([object]$Model)
+    if ($null -eq $Model) { return "未选择" }
+    foreach ($candidate in @([string]$Model.displayName, [string]$Model.name, [string]$Model.id)) {
+        if (-not [string]::IsNullOrWhiteSpace($candidate)) { return $candidate }
+    }
+    return "未选择"
+}
+
 function Show-AiSettingsDialog {
+    param([string]$Page = "ai")
     if ($null -ne $script:ActiveSettingsDialog -and -not $script:ActiveSettingsDialog.IsDisposed) {
         $script:ActiveSettingsDialog.Show()
         $script:ActiveSettingsDialog.BringToFront()
         $script:ActiveSettingsDialog.Activate()
+        $targetIndex = switch ($Page) {
+            "language" { 1 }
+            "behavior" { 2 }
+            "voice" { 3 }
+            "advanced" { 4 }
+            default { 0 }
+        }
+        Set-SettingsPage -Index $targetIndex
         return
     }
     $config = Load-AiConfig
+    if ($null -eq $script:ActiveVoiceModel) {
+        $script:ActiveVoiceModel = Get-VoiceModels | Select-Object -First 1
+    }
     $currentUrl = if (-not [string]::IsNullOrWhiteSpace([string]$config.apiUrl)) {
         [string]$config.apiUrl
     }
@@ -3318,9 +3389,10 @@ function Show-AiSettingsDialog {
     else {
         ""
     }
+    $versionText = Get-AppVersionLabel
 
     $dialog = [System.Windows.Forms.Form]::new()
-    $dialog.Text = "$($script:PetName)设置 $([string]$script:PetProfile['versionLabel'])"
+    $dialog.Text = "$($script:PetName)设置 $versionText"
     $dialog.ClientSize = [System.Drawing.Size]::new(1280, 1000)
     $dialog.MinimumSize = [System.Drawing.Size]::new(1120, 920)
     $dialog.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
@@ -3346,24 +3418,22 @@ function Show-AiSettingsDialog {
         }
     })
     $title = [System.Windows.Forms.Label]::new()
-    $title.Text = "$($script:PetName)设置 · $([string]$script:PetProfile['versionLabel'])"
+    $title.Text = "$($script:PetName)设置 · $versionText"
     $title.Font = [System.Drawing.Font]::new("Microsoft YaHei UI", 16, [System.Drawing.FontStyle]::Bold)
     $title.ForeColor = [System.Drawing.Color]::FromArgb(241, 236, 224)
     $title.AutoSize = $true
     $title.Location = [System.Drawing.Point]::new(28, 17)
     $subtitle = [System.Windows.Forms.Label]::new()
-    $subtitle.Text = Get-PetText "ui.settingsSubtitle"
+    $subtitle.Text = "连接 AI、设定说话方式，以及安排提醒、声音与作息"
     $subtitle.Font = [System.Drawing.Font]::new("Microsoft YaHei UI", 9)
     $subtitle.ForeColor = [System.Drawing.Color]::FromArgb(167, 158, 139)
     $subtitle.AutoSize = $true
     $subtitle.Location = [System.Drawing.Point]::new(30, 54)
     $versionLabel = [System.Windows.Forms.Label]::new()
-    $versionLabel.Text = [string]$script:PetProfile["versionLabel"]
+    $versionLabel.Text = $versionText
     $versionLabel.Font = [System.Drawing.Font]::new("Microsoft YaHei UI", 9, [System.Drawing.FontStyle]::Bold)
     $versionLabel.ForeColor = [System.Drawing.Color]::FromArgb(199, 167, 107)
     $versionLabel.AutoSize = $true
-    # 右上角版本号：Header 是 Dock=Top 面板，锚定快照会跑偏；用 Resize 显式右对齐。
-    # 事件处理器不捕获函数局部变量，控件引用走 Tag 传递。
     $header.Tag = $versionLabel
     $header.Add_Resize({
         param($sender, $eventArgs)
@@ -3374,9 +3444,10 @@ function Show-AiSettingsDialog {
 
     $contentHost = [System.Windows.Forms.Panel]::new()
     $contentHost.Dock = [System.Windows.Forms.DockStyle]::Fill
-    $contentHost.Padding = [System.Windows.Forms.Padding]::new(28, 22, 28, 18)
+    $contentHost.Padding = [System.Windows.Forms.Padding]::new(22, 14, 22, 12)
     $contentHost.BackColor = [System.Drawing.Color]::FromArgb(23, 33, 28)
 
+    # ===== 第 1 页：AI 与角色（连接 + 人格） =====
     $card = [System.Windows.Forms.TableLayoutPanel]::new()
     $card.Dock = [System.Windows.Forms.DockStyle]::Fill
     $card.BackColor = [System.Drawing.Color]::FromArgb(31, 45, 38)
@@ -3393,11 +3464,7 @@ function Show-AiSettingsDialog {
     $card.RowStyles.Add([System.Windows.Forms.RowStyle]::new([System.Windows.Forms.SizeType]::Absolute, 0)) | Out-Null
     $card.Add_SizeChanged({
         param($sender, $eventArgs)
-        if ($sender.ColumnStyles.Count -lt 2) {
-            return
-        }
-        # 输入列 = 卡片可用宽度 - 标签列(170)。不能 Math.Max(980,…)：
-        # 窗口缩到 1120 时会把输入框顶出卡片右缘（贴边裁切的根因）。
+        if ($sender.ColumnStyles.Count -lt 2) { return }
         $inputWidth = [Math]::Max(320, $sender.ClientSize.Width - $sender.Padding.Horizontal - 170 - 8)
         if ([Math]::Abs($sender.ColumnStyles[1].Width - $inputWidth) -gt 1) {
             $sender.ColumnStyles[1].SizeType = [System.Windows.Forms.SizeType]::Absolute
@@ -3405,7 +3472,6 @@ function Show-AiSettingsDialog {
             $sender.PerformLayout()
         }
     })
-    # 卡片圆角包裹，消除直角面板的生硬感
     $cardWrapper = New-Card -Radius 14
     $cardWrapper.Dock = [System.Windows.Forms.DockStyle]::Fill
     $cardWrapper.Controls.Add($card)
@@ -3444,7 +3510,7 @@ function Show-AiSettingsDialog {
     $card.Controls.Add($modelLabel, 0, 2)
     $card.Controls.Add($modelResult.Container, 1, 2)
 
-    $personaLabel = New-Label (Get-PetText "ui.personaLabel")
+    $personaLabel = New-Label "角色设定"
     $personaLabel.AutoSize = $false
     $personaLabel.Dock = [System.Windows.Forms.DockStyle]::Fill
     $personaLabel.TextAlign = [System.Drawing.ContentAlignment]::TopLeft
@@ -3455,7 +3521,7 @@ function Show-AiSettingsDialog {
     $card.Controls.Add($personaLabel, 0, 3)
     $card.Controls.Add($personaResult.Container, 1, 3)
 
-    $hintLabel = New-Label (Get-PetText "ui.personaHint")
+    $hintLabel = New-Label "角色设定会随每次对话和情境发言一起发送给 AI。这里只写性格、语气与说话方式；连接信息在上方填写。"
     $hintLabel.AutoSize = $false
     $hintLabel.Dock = [System.Windows.Forms.DockStyle]::Fill
     $hintLabel.TextAlign = [System.Drawing.ContentAlignment]::MiddleLeft
@@ -3463,35 +3529,192 @@ function Show-AiSettingsDialog {
     $card.Controls.Add($hintLabel, 0, 4)
     $card.SetColumnSpan($hintLabel, 2)
 
-    # ----- 多页导航：AI 与角色 / 回应与文案 / 行为参数 -----
-    $contentHost.Padding = [System.Windows.Forms.Padding]::new(22, 14, 22, 12)
     $pageHost = [System.Windows.Forms.Panel]::new()
     $pageHost.Dock = [System.Windows.Forms.DockStyle]::Fill
     $pageHost.BackColor = [System.Drawing.Color]::FromArgb(23, 33, 28)
     $pageHost.Controls.Add($cardWrapper)
 
+    # ===== 第 2 页：语言与输出 =====
     $script:ProfileFieldEditors = @{}
     $languagePage = New-ProfileFieldsPage -Fields (Get-PetLanguageFields)
     $languagePage.Visible = $false
     $pageHost.Controls.Add($languagePage)
-    $copyPage = New-ProfileFieldsPage -Fields (Get-PetCopyFields)
-    $copyPage.Visible = $false
-    $pageHost.Controls.Add($copyPage)
-    $behaviorPage = New-ProfileFieldsPage -Fields (Get-PetBehaviorFields)
-    $behaviorPage.Visible = $false
+
+    # ===== 第 3 页：行为与提醒 =====
+    $behaviorPage = New-SettingsPagePanel
+    $behaviorPage.AutoScrollMinSize = [System.Drawing.Size]::new(0, 680)
+    $behaviorPage.Controls.Add(($script:BehaviorSectionIdle = New-SettingsSectionTitle "空闲时")) | Out-Null
+    $script:BehaviorSectionIdle.Location = [System.Drawing.Point]::new(24, 18)
+
+    $autoWalkCheck = New-ToggleSwitch -Text "空闲时自动散步" -Checked $script:AutoWalkEnabled -OnToggle {
+        param([bool]$checked)
+        $ui = $script:SettingsUi
+        if ($null -eq $ui -or $null -eq $ui.AutoWalkStateLabel) { return }
+        $ui.AutoWalkStateLabel.Text = if ($checked) { "开启 · 空闲时在桌面上走走" } else { "关闭 · 一直待在原地" }
+        $ui.AutoWalkStateLabel.ForeColor = $(if ($checked) { $script:Theme.GreenBright } else { $script:Theme.TextFaint })
+    }
+    $autoWalkCheck.Location = [System.Drawing.Point]::new(24, 54)
+    $autoWalkCheck.Width = 360
+    $autoWalkStateLabel = New-Label $(if ($script:AutoWalkEnabled) { "开启 · 空闲时在桌面上走走" } else { "关闭 · 一直待在原地" })
+    $autoWalkStateLabel.Location = [System.Drawing.Point]::new(24, 82)
+    $autoWalkStateLabel.ForeColor = $(if ($script:AutoWalkEnabled) { $script:Theme.GreenBright } else { $script:Theme.TextFaint })
+
+    $idleSpeechCheck = New-ToggleSwitch -Text "空闲时主动说话" -Checked $script:IdleSpeechEnabled -OnToggle {
+        param([bool]$checked)
+        $ui = $script:SettingsUi
+        if ($null -eq $ui -or $null -eq $ui.IdleSpeechStateLabel) { return }
+        $ui.IdleSpeechStateLabel.Text = if ($checked) { "开启 · 隔一阵会主动找你搭话（由 AI 生成）" } else { "关闭 · 只在你找她时说话" }
+        $ui.IdleSpeechStateLabel.ForeColor = $(if ($checked) { $script:Theme.GreenBright } else { $script:Theme.TextFaint })
+    }
+    $idleSpeechCheck.Location = [System.Drawing.Point]::new(24, 116)
+    $idleSpeechCheck.Width = 360
+    $idleSpeechStateLabel = New-Label $(if ($script:IdleSpeechEnabled) { "开启 · 隔一阵会主动找你搭话（由 AI 生成）" } else { "关闭 · 只在你找她时说话" })
+    $idleSpeechStateLabel.Location = [System.Drawing.Point]::new(24, 144)
+    $idleSpeechStateLabel.ForeColor = $(if ($script:IdleSpeechEnabled) { $script:Theme.GreenBright } else { $script:Theme.TextFaint })
+
+    $idleActionCheck = New-ToggleSwitch -Text "空闲时随机播放动作" -Checked $script:IdleActionRandomEnabled -OnToggle {
+        param([bool]$checked)
+        $ui = $script:SettingsUi
+        if ($null -eq $ui -or $null -eq $ui.IdleActionStateLabel) { return }
+        $minutes = $script:IdleActionIntervalMinutes
+        $parsed = 0
+        if ([int]::TryParse($ui.IdleActionIntervalBox.Text.Trim(), [ref]$parsed) -and $parsed -ge 1 -and $parsed -le 120) { $minutes = $parsed }
+        $ui.IdleActionStateLabel.Text = Get-IdleActionStateText -Enabled $checked -Minutes $minutes
+        $ui.IdleActionStateLabel.ForeColor = $(if ($checked) { $script:Theme.GreenBright } else { $script:Theme.TextFaint })
+    }
+    $idleActionCheck.Location = [System.Drawing.Point]::new(24, 178)
+    $idleActionCheck.Width = 360
+    $idleActionIntervalPrefix = New-Label "每隔"
+    $idleActionIntervalPrefix.Location = [System.Drawing.Point]::new(24, 218)
+    $idleActionIntervalPrefix.ForeColor = $script:Theme.TextDim
+    $idleActionIntervalResult = New-ModernTextBox -Text ([string]$script:IdleActionIntervalMinutes) -Height 32
+    $idleActionIntervalBox = $idleActionIntervalResult.TextBox
+    $idleActionIntervalBox.MaxLength = 3
+    $idleActionIntervalBox.TextAlign = [System.Windows.Forms.HorizontalAlignment]::Center
+    $idleActionIntervalResult.Container.Size = [System.Drawing.Size]::new(62, 32)
+    $idleActionIntervalResult.Container.Location = [System.Drawing.Point]::new(70, 210)
+    $idleActionIntervalUnit = New-Label "分钟随机播放一个动作（1–120 分钟）"
+    $idleActionIntervalUnit.Location = [System.Drawing.Point]::new(144, 218)
+    $idleActionIntervalUnit.ForeColor = $script:Theme.TextDim
+    $idleActionStateLabel = New-Label (Get-IdleActionStateText -Enabled $script:IdleActionRandomEnabled -Minutes $script:IdleActionIntervalMinutes)
+    $idleActionStateLabel.Location = [System.Drawing.Point]::new(24, 244)
+    $idleActionStateLabel.ForeColor = $(if ($script:IdleActionRandomEnabled) { $script:Theme.GreenBright } else { $script:Theme.TextFaint })
+    $idleActionIntervalBox.Add_TextChanged({
+        param($sender, $eventArgs)
+        $ui = $script:SettingsUi
+        if ($null -eq $ui -or $null -eq $ui.IdleActionStateLabel) { return }
+        $minutes = 0
+        if ([int]::TryParse($sender.Text.Trim(), [ref]$minutes) -and $minutes -ge 1 -and $minutes -le 120) {
+            $enabled = [bool]$ui.IdleActionRandomCheck.Tag.Checked
+            $ui.IdleActionStateLabel.Text = Get-IdleActionStateText -Enabled $enabled -Minutes $minutes
+            $ui.IdleActionStateLabel.ForeColor = $(if ($enabled) { $script:Theme.GreenBright } else { $script:Theme.TextFaint })
+        }
+        else {
+            $ui.IdleActionStateLabel.Text = "间隔请输入 1–120 的整数分钟"
+            $ui.IdleActionStateLabel.ForeColor = $script:Theme.Berry
+        }
+    })
+
+    $scheduleTitle = New-SettingsSectionTitle "作息提醒"
+    $scheduleTitle.Location = [System.Drawing.Point]::new(24, 304)
+    $morningCheck = New-ToggleSwitch -Text "早晨问候" -Checked $script:MorningReminderEnabled
+    $morningCheck.Location = [System.Drawing.Point]::new(24, 340)
+    $morningCheck.Width = 180
+    $morningTimeResult = New-ModernTextBox -Text ([string]$script:MorningReminderTime) -Height 34
+    $morningTimeBox = $morningTimeResult.TextBox
+    $morningTimeBox.MaxLength = 5
+    $morningTimeResult.Container.Size = [System.Drawing.Size]::new(80, 34)
+    $morningTimeResult.Container.Location = [System.Drawing.Point]::new(220, 334)
+    $morningTimeHint = New-Label "时间（HH:mm）"
+    $morningTimeHint.Location = [System.Drawing.Point]::new(310, 342)
+    $morningTimeHint.ForeColor = $script:Theme.TextFaint
+    $nightCheck = New-ToggleSwitch -Text "深夜提醒" -Checked $script:NightReminderEnabled
+    $nightCheck.Location = [System.Drawing.Point]::new(24, 384)
+    $nightCheck.Width = 180
+    $nightTimeResult = New-ModernTextBox -Text ([string]$script:NightReminderTime) -Height 34
+    $nightTimeBox = $nightTimeResult.TextBox
+    $nightTimeBox.MaxLength = 5
+    $nightTimeResult.Container.Size = [System.Drawing.Size]::new(80, 34)
+    $nightTimeResult.Container.Location = [System.Drawing.Point]::new(220, 378)
+    $nightTimeHint = New-Label "到点由 AI 生成早安 / 休息提醒，不用填写台词"
+    $nightTimeHint.Location = [System.Drawing.Point]::new(310, 386)
+    $nightTimeHint.ForeColor = $script:Theme.TextFaint
+    $scheduleNote = New-SettingsNote -Text "只在这里开关和选择时间；说什么由 AI 结合角色设定、当前时间与最近对话临时生成。" -Width 780 -Height 24
+    $scheduleNote.Location = [System.Drawing.Point]::new(24, 434)
+
+    $aiSceneTitle = New-SettingsSectionTitle "AI 情境发言"
+    $aiSceneTitle.Location = [System.Drawing.Point]::new(24, 486)
+    $aiSceneNote = New-SettingsNote -Text ("开机与道别、空闲搭话、早晚问候、提醒 / 倒计时的确认与到点提醒，全部由 AI 按角色设定和当下情境临时生成；`r`n不再使用预置台词，也不会提前缓存台词或音频。`r`n`r`nAI 暂时不可用（未配置 Key、断网或超时）时：到点提醒 / 确认会显示中性的系统通知，不冒充 AI 台词、不朗读；其他场景保持安静。提醒与计时本身仍会本地照常触发。") -Width 800 -Height 118
+    $aiSceneNote.Location = [System.Drawing.Point]::new(24, 522)
+
+    $behaviorPage.Controls.AddRange(@(
+        $autoWalkCheck, $autoWalkStateLabel, $idleSpeechCheck, $idleSpeechStateLabel,
+        $idleActionCheck, $idleActionIntervalPrefix, $idleActionIntervalResult.Container,
+        $idleActionIntervalUnit, $idleActionStateLabel, $scheduleTitle, $morningCheck,
+        $morningTimeResult.Container, $morningTimeHint, $nightCheck, $nightTimeResult.Container,
+        $nightTimeHint, $scheduleNote, $aiSceneTitle, $aiSceneNote
+    ))
     $pageHost.Controls.Add($behaviorPage)
 
+    # ===== 第 4 页：声音与存储 =====
+    $voicePage = New-SettingsPagePanel
+    $voicePage.AutoScrollMinSize = [System.Drawing.Size]::new(0, 590)
+    $voiceTitle = New-SettingsSectionTitle "声音"
+    $voiceTitle.Location = [System.Drawing.Point]::new(24, 18)
+    $voiceCheck = New-ToggleSwitch -Text "启用语音（本地语音合成与播放）" -Checked $script:VoiceEnabled
+    $voiceCheck.Location = [System.Drawing.Point]::new(24, 54)
+    $voiceCheck.Width = 400
+    $voiceHint = New-SettingsNote -Text "关闭后仍会用文字气泡说话，AI 仍会生成台词；只是不合成、不播放语音。" -Width 780 -Height 24
+    $voiceHint.Location = [System.Drawing.Point]::new(24, 84)
+    $currentVoiceName = Get-VoiceModelDisplayName -Model $script:ActiveVoiceModel
+    $voiceModelLabel = New-Label "当前声音模型：$currentVoiceName（$(Get-PetForeignName)）"
+    $voiceModelLabel.Location = [System.Drawing.Point]::new(24, 122)
+    $voiceModelLabel.ForeColor = $script:Theme.Text
+    $importVoiceButton = New-ThemeButton -Text "导入声音模型…" -Kind "Ghost" -Width 150 -Height 36
+    $importVoiceButton.Location = [System.Drawing.Point]::new(24, 152)
+
+    $storageTitle = New-SettingsSectionTitle "存储位置"
+    $storageTitle.Location = [System.Drawing.Point]::new(24, 218)
+    $storageResult = New-ModernTextBox -Multiline $true -ReadOnly $true -Height 150
+    $storageResult.Container.Location = [System.Drawing.Point]::new(24, 252)
+    $storageResult.Container.Size = [System.Drawing.Size]::new(780, 150)
+    $storageResult.TextBox.Lines = @(
+        "用户数据：$($script:DataRoot)",
+        "设置：$($script:SettingsPath)",
+        "聊天记录：$($script:ChatHistoryPath)",
+        "待办与提醒：$($script:TodosPath) / $($script:RemindersPath)",
+        "声音模型：$($script:VoiceModelsDirectory)"
+    )
+    $openDataButton = New-ThemeButton -Text "打开数据目录" -Kind "Ghost" -Width 132 -Height 36
+    $openDataButton.Location = [System.Drawing.Point]::new(24, 416)
+    $clearChatButton = New-ThemeButton -Text "清空聊天记录…" -Kind "Ghost" -Width 150 -Height 36
+    $clearChatButton.Location = [System.Drawing.Point]::new(174, 416)
+    $voiceLegacyNote = New-SettingsNote -Text "旧版「语音库」里的预置台词已停用：不再用于开机、空闲、早晚或告别，也不需要手动维护中文 / 外语对照。所有会说的话都在当下由 AI 生成。" -Width 780 -Height 46
+    $voiceLegacyNote.Location = [System.Drawing.Point]::new(24, 472)
+    $voicePage.Controls.AddRange(@(
+        $voiceTitle, $voiceCheck, $voiceHint, $voiceModelLabel, $importVoiceButton,
+        $storageTitle, $storageResult.Container, $openDataButton, $clearChatButton, $voiceLegacyNote
+    ))
+    $pageHost.Controls.Add($voicePage)
+
+    # ===== 第 5 页：高级参数（通常不需要修改） =====
+    $advancedPage = New-ProfileFieldsPage -Fields (Get-PetBehaviorFields)
+    $advancedPage.Visible = $false
+    $pageHost.Controls.Add($advancedPage)
+
+    # ===== 左侧导航 =====
     $navPanel = [System.Windows.Forms.Panel]::new()
     $navPanel.Dock = [System.Windows.Forms.DockStyle]::Left
     $navPanel.Width = 176
     $navPanel.BackColor = [System.Drawing.Color]::FromArgb(23, 33, 28)
     $navSpecs = @(
-        @{ Text = "AI 与角色"; Page = $cardWrapper },
-        @{ Text = "语言与输出"; Page = $languagePage },
-        @{ Text = "提示词 · 回应 · 文案"; Page = $copyPage },
-        @{ Text = "行为参数"; Page = $behaviorPage }
+        @{ Text = "AI 与角色"; Page = $cardWrapper; Key = "ai" },
+        @{ Text = "语言与输出"; Page = $languagePage; Key = "language" },
+        @{ Text = "行为与提醒"; Page = $behaviorPage; Key = "behavior" },
+        @{ Text = "声音与存储"; Page = $voicePage; Key = "voice" },
+        @{ Text = "高级参数"; Page = $advancedPage; Key = "advanced" }
     )
-    $script:SettingsNav = @{ Buttons = @(); Pages = @(); Handlers = @() }
+    $script:SettingsNav = @{ Buttons = @(); Pages = @(); Keys = @(); TestButton = $null }
     $navY = 6
     foreach ($spec in $navSpecs) {
         $navButton = [System.Windows.Forms.Button]::new()
@@ -3507,24 +3730,21 @@ function Show-AiSettingsDialog {
         $navButton.Padding = [System.Windows.Forms.Padding]::new(12, 0, 0, 0)
         $navButton.Cursor = [System.Windows.Forms.Cursors]::Hand
         $navButton.TabStop = $false
-        $navButton.Tag = $spec.Page
+        $navButton.Tag = [string]$spec.Key
         $navButton.Add_Click({
             param($sender, $eventArgs)
             $nav = $script:SettingsNav
             if ($null -eq $nav) { return }
-            for ($i = 0; $i -lt $nav.Buttons.Count; $i++) {
-                $active = ($nav.Buttons[$i] -eq $sender)
-                $nav.Pages[$i].Visible = $active
-                $nav.Buttons[$i].BackColor = if ($active) { [System.Drawing.Color]::FromArgb(46, 74, 58) } else { [System.Drawing.Color]::FromArgb(23, 33, 28) }
-                $nav.Buttons[$i].ForeColor = if ($active) { [System.Drawing.Color]::FromArgb(241, 236, 224) } else { [System.Drawing.Color]::FromArgb(167, 158, 139) }
-            }
+            $index = [Array]::IndexOf($nav.Buttons, $sender)
+            Set-SettingsPage -Index $index
         })
         $navPanel.Controls.Add($navButton)
         $script:SettingsNav.Buttons += $navButton
         $script:SettingsNav.Pages += $spec.Page
+        $script:SettingsNav.Keys += [string]$spec.Key
         $navY += 46
     }
-    $navHint = New-Label "改动后点「保存」生效`n名称/尺寸类建议重启桌宠"
+    $navHint = New-Label "改动后点「保存」才生效`n通常只需要关注前 4 页"
     $navHint.Location = [System.Drawing.Point]::new(14, $navY + 14)
     $navHint.ForeColor = [System.Drawing.Color]::FromArgb(140, 132, 114)
     $navHint.Font = [System.Drawing.Font]::new("Microsoft YaHei UI", 8)
@@ -3533,125 +3753,10 @@ function Show-AiSettingsDialog {
 
     $contentHost.Controls.Add($pageHost)
     $contentHost.Controls.Add($navPanel)
-    # 默认选中第一页
-    $script:SettingsNav.Buttons[0].BackColor = [System.Drawing.Color]::FromArgb(46, 74, 58)
-    $script:SettingsNav.Buttons[0].ForeColor = [System.Drawing.Color]::FromArgb(241, 236, 224)
 
+    # ===== 底部操作区 =====
     $testButton = [System.Windows.Forms.Button]::new()
     $testButton.Text = "测试连接"
-    $togglePanel = [System.Windows.Forms.Panel]::new()
-    $togglePanel.Dock = [System.Windows.Forms.DockStyle]::Bottom
-    $togglePanel.Height = 168
-    $togglePanel.BackColor = [System.Drawing.Color]::FromArgb(31, 45, 38)
-    $togglePanel.Add_Paint({
-        param($sender, $eventArgs)
-        $pen = [System.Drawing.Pen]::new([System.Drawing.Color]::FromArgb(51, 73, 61), 1)
-        try {
-            $eventArgs.Graphics.DrawLine($pen, 0, 0, $sender.Width, 0)
-        }
-        finally {
-            $pen.Dispose()
-        }
-    })
-    $autoWalkCheck = New-ToggleSwitch -Text "空闲时自动散步" -Checked $script:AutoWalkEnabled -OnToggle {
-        param([bool]$checked)
-        $script:AutoWalkEnabled = $checked
-        if ($checked) { $script:AutoWalkStateLabel.Text = "开启 · 空闲时四处走走" }
-        else { $script:AutoWalkStateLabel.Text = "关闭 · 安静待着" }
-        $script:AutoWalkStateLabel.ForeColor = $(if ($checked) { $script:Theme.GreenBright } else { $script:Theme.TextFaint })
-    }
-    $autoWalkCheck.Location = [System.Drawing.Point]::new(32, 14)
-    $autoWalkCheck.Width = 240
-    $idleSpeechCheck = New-ToggleSwitch -Text "空闲时主动说话" -Checked $script:IdleSpeechEnabled -OnToggle {
-        param([bool]$checked)
-        $script:IdleSpeechEnabled = $checked
-        if ($checked) { $script:IdleSpeechStateLabel.Text = "开启 · 偶尔主动搭话" }
-        else { $script:IdleSpeechStateLabel.Text = "关闭 · 只在你找我时说话" }
-        $script:IdleSpeechStateLabel.ForeColor = $(if ($checked) { $script:Theme.GreenBright } else { $script:Theme.TextFaint })
-    }
-    $idleSpeechCheck.Location = [System.Drawing.Point]::new(302, 14)
-    $idleSpeechCheck.Width = 250
-    # 开关状态文字（实时反馈当前状态）
-    $script:AutoWalkStateLabel = New-Label $(if ($script:AutoWalkEnabled) { "开启 · 空闲时四处走走" } else { "关闭 · 安静待着" })
-    $script:AutoWalkStateLabel.Location = [System.Drawing.Point]::new(32, 40)
-    $script:AutoWalkStateLabel.ForeColor = $(if ($script:AutoWalkEnabled) { $script:Theme.GreenBright } else { $script:Theme.TextFaint })
-    $script:IdleSpeechStateLabel = New-Label $(if ($script:IdleSpeechEnabled) { "开启 · 偶尔主动搭话" } else { "关闭 · 只在你找我时说话" })
-    $script:IdleSpeechStateLabel.Location = [System.Drawing.Point]::new(302, 40)
-    $script:IdleSpeechStateLabel.ForeColor = $(if ($script:IdleSpeechEnabled) { $script:Theme.GreenBright } else { $script:Theme.TextFaint })
-    # 早晨/深夜提醒：与全局风格一致的自绘开关 + 圆角时间输入框（替换原生 CheckBox/TextBox）
-    $morningCheck = New-ToggleSwitch -Text "早晨问候" -Checked $script:MorningReminderEnabled
-    $morningCheck.Location = [System.Drawing.Point]::new(32, 68)
-    $morningCheck.Width = 150
-    $morningTimeResult = New-ModernTextBox -Text ([string]$script:MorningReminderTime) -Height 34
-    $morningTimeBox = $morningTimeResult.TextBox
-    $morningTimeResult.Container.Size = [System.Drawing.Size]::new(70, 34)
-    $morningTimeResult.Container.Location = [System.Drawing.Point]::new(186, 64)
-    $nightCheck = New-ToggleSwitch -Text "深夜提醒" -Checked $script:NightReminderEnabled
-    $nightCheck.Location = [System.Drawing.Point]::new(302, 68)
-    $nightCheck.Width = 150
-    $nightTimeResult = New-ModernTextBox -Text ([string]$script:NightReminderTime) -Height 34
-    $nightTimeBox = $nightTimeResult.TextBox
-    $nightTimeResult.Container.Size = [System.Drawing.Size]::new(70, 34)
-    $nightTimeResult.Container.Location = [System.Drawing.Point]::new(456, 64)
-    $timeHint = New-Label "时间 HH:mm"
-    $timeHint.Location = [System.Drawing.Point]::new(538, 74)
-    $timeHint.ForeColor = [System.Drawing.Color]::FromArgb(156, 148, 128)
-    $timeHint.AutoSize = $true
-    # 空闲随机动作：独立开关 + 间隔（分钟）。不再藏在 pet-profile.json，也不再要求基础动作必须是 idle。
-    $idleActionCheck = New-ToggleSwitch -Text "空闲时随机播放动作" -Checked $script:IdleActionRandomEnabled -OnToggle {
-        param([bool]$checked)
-        $ui = $script:SettingsUi
-        if ($null -eq $ui) { return }
-        $minutes = $script:IdleActionIntervalMinutes
-        $parsed = 0
-        if ([int]::TryParse($ui.IdleActionIntervalBox.Text.Trim(), [ref]$parsed) -and $parsed -ge 1 -and $parsed -le 120) {
-            $minutes = $parsed
-        }
-        $ui.IdleActionStateLabel.Text = Get-IdleActionStateText -Enabled $checked -Minutes $minutes
-        $ui.IdleActionStateLabel.ForeColor = $(if ($checked) { $script:Theme.GreenBright } else { $script:Theme.TextFaint })
-    }
-    $idleActionCheck.Location = [System.Drawing.Point]::new(32, 104)
-    $idleActionCheck.Width = 260
-    $idleActionIntervalPrefix = New-Label "每隔"
-    $idleActionIntervalPrefix.Location = [System.Drawing.Point]::new(304, 108)
-    $idleActionIntervalPrefix.ForeColor = $script:Theme.TextDim
-    $idleActionIntervalResult = New-ModernTextBox -Text ([string]$script:IdleActionIntervalMinutes) -Height 32
-    $idleActionIntervalBox = $idleActionIntervalResult.TextBox
-    $idleActionIntervalBox.MaxLength = 3
-    $idleActionIntervalBox.TextAlign = [System.Windows.Forms.HorizontalAlignment]::Center
-    $idleActionIntervalResult.Container.Size = [System.Drawing.Size]::new(62, 32)
-    $idleActionIntervalResult.Container.Location = [System.Drawing.Point]::new(350, 100)
-    $idleActionIntervalUnit = New-Label "分钟随机播放一个动作"
-    $idleActionIntervalUnit.Location = [System.Drawing.Point]::new(424, 108)
-    $idleActionIntervalUnit.ForeColor = $script:Theme.TextDim
-    $idleActionIntervalHint = New-Label "（1–120 分钟）"
-    $idleActionIntervalHint.Location = [System.Drawing.Point]::new(598, 108)
-    $idleActionIntervalHint.ForeColor = $script:Theme.TextFaint
-    $idleActionStateLabel = New-Label (Get-IdleActionStateText -Enabled $script:IdleActionRandomEnabled -Minutes $script:IdleActionIntervalMinutes)
-    $idleActionStateLabel.Location = [System.Drawing.Point]::new(32, 134)
-    $idleActionStateLabel.ForeColor = $(if ($script:IdleActionRandomEnabled) { $script:Theme.GreenBright } else { $script:Theme.TextFaint })
-    $idleActionIntervalBox.Add_TextChanged({
-        param($sender, $eventArgs)
-        $ui = $script:SettingsUi
-        if ($null -eq $ui) { return }
-        $minutes = 0
-        if ([int]::TryParse($sender.Text.Trim(), [ref]$minutes) -and $minutes -ge 1 -and $minutes -le 120) {
-            $enabled = [bool]$ui.IdleActionRandomCheck.Tag.Checked
-            $ui.IdleActionStateLabel.Text = Get-IdleActionStateText -Enabled $enabled -Minutes $minutes
-            $ui.IdleActionStateLabel.ForeColor = $(if ($enabled) { $script:Theme.GreenBright } else { $script:Theme.TextFaint })
-        }
-        else {
-            $ui.IdleActionStateLabel.Text = "间隔请输入 1–120 的整数分钟"
-            $ui.IdleActionStateLabel.ForeColor = $script:Theme.Berry
-        }
-    })
-    $togglePanel.Controls.AddRange(@(
-        $autoWalkCheck, $idleSpeechCheck, $script:AutoWalkStateLabel, $script:IdleSpeechStateLabel,
-        $morningCheck, $morningTimeResult.Container, $nightCheck, $nightTimeResult.Container, $timeHint,
-        $idleActionCheck, $idleActionIntervalPrefix, $idleActionIntervalResult.Container, $idleActionIntervalUnit,
-        $idleActionIntervalHint, $idleActionStateLabel
-    ))
-
     $testButton.Size = [System.Drawing.Size]::new(104, 38)
     Set-ButtonStyle -Button $testButton -Kind "Ghost"
     $saveButton = [System.Windows.Forms.Button]::new()
@@ -3662,11 +3767,6 @@ function Show-AiSettingsDialog {
     $cancelButton.Text = "取消"
     $cancelButton.Size = [System.Drawing.Size]::new(92, 38)
     Set-ButtonStyle -Button $cancelButton -Kind "Secondary"
-    $libraryButton = [System.Windows.Forms.Button]::new()
-    $libraryButton.Text = "语音库与存储"
-    $libraryButton.Size = [System.Drawing.Size]::new(132, 38)
-    Set-ButtonStyle -Button $libraryButton -Kind "Ghost"
-
     $buttonPanel = [System.Windows.Forms.FlowLayoutPanel]::new()
     $buttonPanel.Dock = [System.Windows.Forms.DockStyle]::Bottom
     $buttonPanel.Height = 76
@@ -3674,14 +3774,14 @@ function Show-AiSettingsDialog {
     $buttonPanel.WrapContents = $false
     $buttonPanel.Padding = [System.Windows.Forms.Padding]::new(0, 18, 28, 0)
     $buttonPanel.BackColor = [System.Drawing.Color]::FromArgb(23, 33, 28)
-    $buttonPanel.Controls.AddRange(@($cancelButton, $saveButton, $testButton, $libraryButton))
+    $buttonPanel.Controls.AddRange(@($cancelButton, $saveButton, $testButton))
 
     $dialog.Controls.Add($contentHost)
     $dialog.Controls.Add($buttonPanel)
-    $dialog.Controls.Add($togglePanel)
     $dialog.Controls.Add($header)
     Enable-AppWindow -Form $dialog -Header $header -Radius 20 -Resizable
     $dialog.AcceptButton = $saveButton
+    $script:SettingsNav.TestButton = $testButton
 
     $script:SettingsUi = @{
         Dialog = $dialog
@@ -3693,7 +3793,9 @@ function Show-AiSettingsDialog {
         ModelBox = $modelBox
         PersonaBox = $personaBox
         AutoWalkCheck = $autoWalkCheck
+        AutoWalkStateLabel = $autoWalkStateLabel
         IdleSpeechCheck = $idleSpeechCheck
+        IdleSpeechStateLabel = $idleSpeechStateLabel
         IdleActionRandomCheck = $idleActionCheck
         IdleActionIntervalBox = $idleActionIntervalBox
         IdleActionStateLabel = $idleActionStateLabel
@@ -3701,8 +3803,18 @@ function Show-AiSettingsDialog {
         MorningTimeBox = $morningTimeBox
         NightCheck = $nightCheck
         NightTimeBox = $nightTimeBox
+        VoiceCheck = $voiceCheck
+        VoiceModelLabel = $voiceModelLabel
         SaveButton = $saveButton
     }
+    $startIndex = switch ($Page) {
+        "language" { 1 }
+        "behavior" { 2 }
+        "voice" { 3 }
+        "advanced" { 4 }
+        default { 0 }
+    }
+    Set-SettingsPage -Index $startIndex
 
     $testButton.Add_Click({
         try {
@@ -3731,6 +3843,32 @@ function Show-AiSettingsDialog {
         }
     })
 
+    $importVoiceButton.Add_Click({
+        Show-VoiceModelImportDialog
+        $ui = $script:SettingsUi
+        if ($null -ne $ui -and $null -ne $script:ActiveVoiceModel) {
+            $ui.VoiceModelLabel.Text = "当前声音模型：$(Get-VoiceModelDisplayName -Model $script:ActiveVoiceModel)（$(Get-PetForeignName)）"
+        }
+    })
+    $openDataButton.Add_Click({
+        try { Start-Process -FilePath "explorer.exe" -ArgumentList ('"' + $script:DataRoot + '"') | Out-Null } catch { }
+    })
+    $clearChatButton.Add_Click({
+        $answer = [System.Windows.Forms.MessageBox]::Show(
+            "确定清空全部本地聊天记录吗？设置、提醒、待办和声音模型不会被删除。",
+            "清空聊天记录",
+            [System.Windows.Forms.MessageBoxButtons]::YesNo,
+            [System.Windows.Forms.MessageBoxIcon]::Question
+        )
+        if ($answer -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+        $script:ChatHistory = @()
+        Save-ChatHistory
+        if ($null -ne $script:ChatHistoryBox -and -not $script:ChatHistoryBox.IsDisposed) {
+            $script:ChatHistoryBox.Clear()
+        }
+        Show-TransientSpeechBubble -Text (Get-PetText "ui.chatCleared")
+    })
+
     $saveButton.Add_Click({
         try {
             $ui = $script:SettingsUi
@@ -3743,6 +3881,10 @@ function Show-AiSettingsDialog {
                 $intervalMinutes -lt 1 -or $intervalMinutes -gt 120) {
                 throw "「随机动作间隔」需要填写 1–120 的整数分钟。"
             }
+            $morningTime = $ui.MorningTimeBox.Text.Trim()
+            $nightTime = $ui.NightTimeBox.Text.Trim()
+            if (-not (Test-ClockTimeValue $morningTime)) { throw "「早晨问候」时间格式应为 HH:mm，例如 08:30。" }
+            if (-not (Test-ClockTimeValue $nightTime)) { throw "「深夜提醒」时间格式应为 HH:mm，例如 23:30。" }
             $script:AiConfig = [pscustomobject][ordered]@{
                 provider = "自定义 API"
                 apiUrl = $ui.UrlBox.Text.Trim()
@@ -3767,10 +3909,14 @@ function Show-AiSettingsDialog {
             $idleActionItem.Checked = $script:IdleActionRandomEnabled
             $script:MorningReminderEnabled = [bool]$ui.MorningCheck.Tag.Checked
             $script:NightReminderEnabled = [bool]$ui.NightCheck.Tag.Checked
-            $morningTime = $ui.MorningTimeBox.Text.Trim()
-            $nightTime = $ui.NightTimeBox.Text.Trim()
-            if ($morningTime -match '^\d{1,2}:\d{2}$') { $script:MorningReminderTime = $morningTime }
-            if ($nightTime -match '^\d{1,2}:\d{2}$') { $script:NightReminderTime = $nightTime }
+            $script:MorningReminderTime = $morningTime
+            $script:NightReminderTime = $nightTime
+            $wasVoiceEnabled = [bool]$script:VoiceEnabled
+            $script:VoiceEnabled = [bool]$ui.VoiceCheck.Tag.Checked
+            $voiceToggleItem.Checked = $script:VoiceEnabled
+            if ($script:VoiceEnabled -and -not $wasVoiceEnabled) {
+                try { Ensure-VoiceApi } catch { }
+            }
             foreach ($field in @($script:ProfileFieldEditors.Values)) {
                 if ($field.Kind -eq "choice") {
                     $selectedIndex = [int]$field.Combo.SelectedIndex
@@ -3796,6 +3942,7 @@ function Show-AiSettingsDialog {
             if (-not [string]::IsNullOrWhiteSpace($savedName)) { $script:PetName = $savedName }
             Save-Settings
             Schedule-NextIdleAction
+            Schedule-NextAutoWalk
             $ui.Dialog.Close()
         }
         catch {
@@ -3807,22 +3954,17 @@ function Show-AiSettingsDialog {
         $script:SettingsUi.Dialog.Close()
     })
 
-    $libraryButton.Add_Click({
-        Open-VoiceLibraryWindow
-    })
-
     $dialog.Add_Shown({
         param($sender, $eventArgs)
         $ui = $script:SettingsUi
-        if ($null -eq $ui) {
-            return
+        if ($null -eq $ui) { return }
+        $nav = $script:SettingsNav
+        if ($null -ne $nav) {
+            for ($i = 0; $i -lt $nav.Pages.Count; $i++) {
+                if ($nav.Pages[$i].Visible) { $sender.ActiveControl = $nav.Pages[$i]; break }
+            }
         }
-        # 初始焦点移出输入框，避免 URL 框被自动全选的蓝色高亮突兀感（sender=窗体，勿引用函数局部变量）
-        $sender.ActiveControl = $ui.CardWrapper
-        $inputWidth = [Math]::Max(
-            520,
-            $ui.Card.ClientSize.Width - $ui.Card.Padding.Horizontal - 190
-        )
+        $inputWidth = [Math]::Max(520, $ui.Card.ClientSize.Width - $ui.Card.Padding.Horizontal - 190)
         $ui.Card.ColumnStyles[1].SizeType = [System.Windows.Forms.SizeType]::Absolute
         $ui.Card.ColumnStyles[1].Width = $inputWidth
         $ui.Card.PerformLayout()
@@ -4676,93 +4818,512 @@ function Get-GptSoVitsSpeechRequest {
     }
 }
 
-function Play-ReminderSpeech {
-    param([string]$Zh, [string]$En, [string]$Audio)
-    $speechMode = Get-PetLanguageMode
-    $zhText = if (-not [string]::IsNullOrWhiteSpace($Zh)) { $Zh } else { $En }
+function Write-ContextSpeechTrace {
+    param([string]$Message)
+    if ([string]::IsNullOrWhiteSpace($script:ContextSpeechTracePath)) { return }
+    try {
+        Add-Content -LiteralPath $script:ContextSpeechTracePath -Value ("[{0}] {1}" -f (Get-Date -Format "HH:mm:ss.fff"), $Message) -Encoding UTF8
+    }
+    catch { }
+}
 
-    if (-not [string]::IsNullOrWhiteSpace($Audio) -and (Test-Path -LiteralPath $Audio)) {
-        try {
-            $bytes = [System.IO.File]::ReadAllBytes($Audio)
-            $duration = Get-WavDurationMilliseconds -Bytes $bytes
-            if ($duration -le 0) {
-                $duration = 3000
-            }
-            if ($null -ne $script:CurrentVoicePlayer) {
-                $script:CurrentVoicePlayer.Dispose()
-            }
-            $player = [System.Media.SoundPlayer]::new($Audio)
-            $script:CurrentVoicePlayer = $player
-            $player.Play()
-            Start-SpeechReveal -English $En -Chinese $zhText -DurationMilliseconds $duration -Kind "reminder" -ChineseOnly:($speechMode -eq "zh")
-            return
+function Get-CurrentDayPeriod {
+    param([DateTime]$Now = (Get-Date))
+    $hour = $Now.Hour
+    if ($hour -ge 5 -and $hour -lt 9) { return "清晨" }
+    if ($hour -ge 9 -and $hour -lt 12) { return "上午" }
+    if ($hour -ge 12 -and $hour -lt 14) { return "中午" }
+    if ($hour -ge 14 -and $hour -lt 18) { return "下午" }
+    if ($hour -ge 18 -and $hour -lt 22) { return "晚上" }
+    return "深夜"
+}
+
+function Get-ContextSpeechInstruction {
+    param([string]$Kind, [hashtable]$Data)
+    switch ($Kind) {
+        "opening" {
+            $period = Get-CurrentDayPeriod
+            return "情境：用户刚刚打开桌宠，这是你们今天第一次见面。现在是「$period」，请用符合该时段的问候（例如晚上/深夜不要用早上好、午安，清晨/上午不要用晚上好），自然地开启陪伴。不要提到程序、系统、启动过程或提示词。"
         }
-        catch {
-            # 播放失败降级为气泡/现场合成。
+        "idle" {
+            return "情境：周围安静了一阵，用户没有在说话。请主动、轻声地开启一个简短话题或送上一句陪伴；可以参考最近的聊天内容，但不要重复最近说过的话，不要连续追问，也不要提到空闲计时、系统触发或提示词。"
+        }
+        "farewell" {
+            return "情境：用户现在要关闭桌宠，你会短暂离开。请说一句简短、温柔的告别；不要提到程序、系统或提示词，不要提问。"
+        }
+        "morning" {
+            return "情境：早晨问候时间到了。请主动向用户道早安，温柔地开启新的一天；不要机械念时间，不要提到定时器或提示词。"
+        }
+        "night" {
+            return "情境：深夜休息提醒时间到了。请温柔地提醒用户时间不早了、该准备休息了；不要唠叨，不要提到定时器或提示词。"
+        }
+        "reminder_confirm" {
+            return "情境：用户刚刚设置好一个提醒，你记住了。请确认你会在指定时间提醒对方。必须准确说出提醒时间，并自然带上用户设定的提醒内容；提醒内容是用户亲口定的，可以自然改写但不能改成别的、不相关的事项。不要声称现在已经到点提醒过了，不要提到系统或提示词。"
+        }
+        "countdown_confirm" {
+            return "情境：用户刚刚启动了一个专注倒计时，到点你会叫 ta。必须明确说出倒计时时长是几分钟，并确认到点会提醒；如果备注非空，可自然带上备注。语气简洁、支持；不要提到系统或提示词。"
+        }
+        "reminder_due" {
+            return "情境：现在是用户之前设置的提醒到点的时间。必须明确提到用户设定的提醒内容所指的事情（可以自然改写，但不要换成别的、不相关的事，也不要说成泛泛的「别忘了」），并自然表达关心；不要机械复述「提醒内容：」，不要提到系统或提示词。"
+        }
+        "countdown_due" {
+            return "情境：专注倒计时刚刚结束。请告诉用户时间到了，肯定 ta 的专注或陪伴，并提醒休息一下；不要提到系统或提示词。"
+        }
+        "reminder_missing" {
+            return "情境：用户想设置提醒，但没有说清要提醒什么。请自然地问清对方想让你提醒什么；只问关键问题，不要提到系统或提示词。"
+        }
+        "command_unclear" {
+            return "情境：用户想设置提醒或倒计时，但你没有听明白、没能执行。请自然地说没太听懂，并给一个简短的例子；不要提到系统或提示词。"
+        }
+        default {
+            return "情境：请根据当前时刻，自然地说一句陪伴用户的话。"
         }
     }
-    if ($speechMode -eq "zh") {
-        if (-not [string]::IsNullOrWhiteSpace($Zh)) {
-            Speak-Text -Text $Zh -Chinese $Zh -Kind "reminder" -ChineseOnly
-        }
-        return
-    }
-    if (-not [string]::IsNullOrWhiteSpace($En)) {
-        # 没有预生成音频时，用当前音色模型现场合成提醒语音。
-        Speak-Text -Text $En -English $En -Chinese $Zh -Kind "reminder"
-        return
-    }
-    if (-not [string]::IsNullOrWhiteSpace($Zh)) {
-        Start-SpeechReveal -English "" -Chinese $Zh -Kind "reminder" -ChineseOnly
-        Finish-SpeechPlayback
-    }
 }
 
-function Fire-CustomReminder {
-    param([object]$Reminder)
-    if ($Reminder.fired) {
-        return
-    }
-    $Reminder.fired = $true
-    Play-ReminderSpeech -Zh ([string]$Reminder.zh) -En ([string]$Reminder.en) -Audio ([string]$Reminder.audio)
-}
-
-function Play-MorningReminder {
-    $entry = Get-RandomVoiceLibraryEntry -Category "morning"
-    if ($null -ne $entry) {
-        Play-VoiceLibraryEntry -Entry $entry -Kind "reminder" | Out-Null
-    }
-}
-
-function Play-NightReminder {
-    $entry = Get-RandomVoiceLibraryEntry -Category "night"
-    if ($null -ne $entry) {
-        Play-VoiceLibraryEntry -Entry $entry -Kind "reminder" | Out-Null
-    }
-}
-
-function Play-CountdownFinished {
-    $entry = Get-RandomVoiceLibraryEntry -Category "countdown"
-    if ($null -ne $entry) {
-        Play-VoiceLibraryEntry -Entry $entry -Kind "reminder" | Out-Null
-    }
+function Get-FriendlyReminderTime {
+    param([DateTime]$FireAt)
+    $now = Get-Date
+    if ($FireAt.Date -eq $now.Date) { $dayLabel = "今天" }
+    elseif ($FireAt.Date -eq $now.Date.AddDays(1)) { $dayLabel = "明天" }
+    else { $dayLabel = $FireAt.ToString("M月d日") }
+    $minutes = [int][Math]::Max(0, [Math]::Round(($FireAt - $now).TotalMinutes))
+    if ($minutes -lt 1) { $relative = "马上就到" }
+    elseif ($minutes -lt 60) { $relative = "约 $minutes 分钟后" }
     else {
-        $doneZh = Get-PetText "replies.countdownDoneZh"
-        $doneEn = Get-PetText "replies.countdownDoneEn"
-        if ([string]::IsNullOrWhiteSpace($doneZh) -and [string]::IsNullOrWhiteSpace($doneEn)) {
-            return
-        }
-        if ($script:VoiceEnabled -and (Get-PetLanguageMode) -eq "foreign" -and -not [string]::IsNullOrWhiteSpace($doneEn)) {
-            Speak-Text -Text $doneEn -English $doneEn -Chinese $doneZh -Kind "reminder"
-            return
-        }
-        if ($script:VoiceEnabled) {
-            Speak-Text -Text $doneZh -Chinese $doneZh -Kind "reminder" -ChineseOnly
-            return
-        }
-        Start-SpeechReveal -English $doneEn -Chinese $doneZh -Kind "reminder" -ChineseOnly:((Get-PetLanguageMode) -eq "zh")
-        Finish-SpeechPlayback
+        $hours = [int][Math]::Floor($minutes / 60)
+        $rest = $minutes % 60
+        $relative = if ($rest -eq 0) { "约 $hours 小时后" } else { "约 $hours 小时 $rest 分钟后" }
     }
+    return "$dayLabel $($FireAt.ToString('HH:mm'))（$relative）"
+}
+
+# 把“当前是什么情况”明确告诉 AI：时间、事件、关键信息、最近对话（仅用于衔接）。
+function Get-ContextSpeechFacts {
+    param([string]$Kind, [hashtable]$Data)
+    if ($null -eq $Data) { $Data = @{} }
+    $now = Get-Date
+    $weekdays = @("星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六")
+    $facts = @("当前时间：$($now.ToString('yyyy-MM-dd HH:mm'))，$($weekdays[[int]$now.DayOfWeek])，当前时段：$(Get-CurrentDayPeriod -Now $now)")
+    switch ($Kind) {
+        "opening" {
+            $facts += "事件：桌宠刚刚启动，这是今天第一次出现在用户面前。"
+        }
+        "idle" {
+            $facts += "事件：用户安静了一阵，没有在和你说话。"
+        }
+        "farewell" {
+            $facts += "事件：用户正在退出桌宠，你马上要关闭。"
+        }
+        "morning" {
+            $facts += "事件：早晨问候时间到了（$([string]$Data.Time)）。"
+        }
+        "night" {
+            $facts += "事件：深夜休息提醒时间到了（$([string]$Data.Time)）。"
+        }
+        "reminder_confirm" {
+            $whenText = if ($Data.ContainsKey("When") -and -not [string]::IsNullOrWhiteSpace([string]$Data.When)) { [string]$Data.When } else { [string]$Data.Time }
+            $facts += "事件：用户刚刚设置好提醒。提醒时间：$whenText（24 小时制 HH:mm；请准确理解，不要把时间换算错）；用户设定的提醒内容：「$([string]$Data.Label)」（必须保留这个意思，不要编造别的提醒事项）。"
+            if ($Data.ContainsKey("Source") -and [string]$Data.Source -eq "command") {
+                $facts += "用户是通过对你说话设置这个提醒的。"
+            }
+        }
+        "countdown_confirm" {
+            $label = if ([string]::IsNullOrWhiteSpace([string]$Data.Label)) { "没有备注" } else { [string]$Data.Label }
+            $facts += "事件：用户刚刚启动专注倒计时。时长：$([string]$Data.Minutes) 分钟；备注：$label。"
+            if ($Data.ContainsKey("Source") -and [string]$Data.Source -eq "command") {
+                $facts += "用户是通过对你说话启动这个倒计时的。"
+            }
+        }
+        "reminder_due" {
+            $facts += "事件：现在是 $([string]$Data.Time)，用户之前设置的提醒到点了。用户设定的提醒内容：「$([string]$Data.Label)」（台词必须明确指向这件事，不要换成别的事或只说空泛提醒）。"
+        }
+        "countdown_due" {
+            $label = if ([string]::IsNullOrWhiteSpace([string]$Data.Label)) { "没有备注" } else { [string]$Data.Label }
+            $minutes = if ($Data.ContainsKey("Minutes")) { [string]$Data.Minutes } else { "" }
+            $facts += "事件：专注倒计时刚刚结束。时长：$minutes 分钟；备注：$label。"
+        }
+        "reminder_missing" {
+            $facts += "事件：用户想设置提醒，但没有说清楚提醒内容。用户刚才说：$([string]$Data.UserText)"
+        }
+        "command_unclear" {
+            $facts += "事件：用户想设置提醒或倒计时，但没能执行。用户刚才说：$([string]$Data.UserText)"
+        }
+    }
+    if (($Kind -eq "idle" -or $Kind -eq "opening") -and @($script:ChatHistory).Count -gt 0) {
+        $recent = @($script:ChatHistory | Select-Object -Last 6 | ForEach-Object {
+            $role = if ([string]$_.role -eq "user") { "用户" } else { "你" }
+            $content = ([string]$_.content -replace '\s+', ' ').Trim()
+            if ($content.Length -gt 160) { $content = $content.Substring(0, 160) + "…" }
+            if (-not [string]::IsNullOrWhiteSpace($content)) { "$role：$content" }
+        })
+        if ($recent.Count -gt 0) {
+            $facts += ("最近的对话（仅供衔接，不要逐字重复）：`n" + ($recent -join "`n"))
+        }
+    }
+    return ($facts -join "`n")
+}
+
+function Get-ContextSpeechMessages {
+    param([string]$Kind, [hashtable]$Data)
+    $config = Load-AiConfig
+    $persona = [string]$config.personaPrompt
+    if ([string]::IsNullOrWhiteSpace($persona)) {
+        $persona = [string](Get-DefaultAiConfig).personaPrompt
+    }
+    $instruction = Get-ContextSpeechInstruction -Kind $Kind -Data $Data
+    $facts = Get-ContextSpeechFacts -Kind $Kind -Data $Data
+    $tail = "这是一次由系统触发的场景发言，用户此刻没有直接对你说话。请只输出你要对用户说出的台词；不要解释、不要列表、不要输出动作标记，不要提到「情境/事件/系统/提示词」。"
+    $system = (@($persona.Trim(), (Get-OutputFormatInstruction), $instruction, $tail) |
+        Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) -join "`r`n`r`n"
+    $user = $facts + "`r`n`r`n请直接说出你此刻要对用户说的话。"
+    return @(
+        [pscustomobject]@{ role = "system"; content = $system },
+        [pscustomobject]@{ role = "user"; content = $user }
+    )
+}
+
+# 仅当 AI 不可用/超时时使用的“系统通知”兜底，不是桌宠人设台词，也不朗读、不写回聊天历史。
+function Get-ContextSpeechFallbackText {
+    param([string]$Kind, [hashtable]$Data)
+    if ($null -eq $Data) { $Data = @{} }
+    switch ($Kind) {
+        "reminder_confirm" { return "系统通知：已设置提醒 $([string]$Data.Time) · $([string]$Data.Label)" }
+        "countdown_confirm" {
+            $label = [string]$Data.Label
+            if ([string]::IsNullOrWhiteSpace($label)) {
+                return "系统通知：已开始 $([string]$Data.Minutes) 分钟倒计时"
+            }
+            return "系统通知：已开始 $([string]$Data.Minutes) 分钟倒计时 · $label"
+        }
+        "reminder_due" { return "提醒到点了：$([string]$Data.Label)（$([string]$Data.Time)）" }
+        "countdown_due" {
+            $label = [string]$Data.Label
+            if ([string]::IsNullOrWhiteSpace($label)) { return "倒计时结束，休息一下吧。" }
+            return "倒计时结束：$label。休息一下吧。"
+        }
+        "morning" { return "作息提醒：现在是 $([string]$Data.Time)" }
+        "night" { return "作息提醒：现在是 $([string]$Data.Time)，该准备休息了" }
+        "reminder_missing" { return "需要告诉我提醒什么，例如「15 分钟后提醒我喝水」。" }
+        "command_unclear" { return "这条提醒/倒计时指令没听懂，可以试试「倒计时 25 分钟」或「15 分钟后提醒我喝水」。" }
+        default { return "" }
+    }
+}
+
+function Test-ContextSpeechPending {
+    param([string]$Kind)
+    if ($null -ne $script:ContextSpeechJob -and [string]$script:ContextSpeechJob.Kind -eq $Kind) { return $true }
+    foreach ($item in @($script:ContextSpeechQueue)) {
+        if ($null -ne $item -and [string]$item.Kind -eq $Kind) { return $true }
+    }
+    return $false
+}
+
+function Request-ContextSpeech {
+    param([string]$Kind, [hashtable]$Data = @{})
+    if ($null -eq $Data) { $Data = @{} }
+    [void]$script:ContextSpeechQueue.Add([pscustomobject]@{ Kind = $Kind; Data = $Data })
+    Write-ContextSpeechTrace ("QUEUE kind={0} depth={1}" -f $Kind, $script:ContextSpeechQueue.Count)
+    if ($null -ne $script:ContextSpeechQueueTimer -and -not $script:ContextSpeechQueueTimer.Enabled) {
+        $script:ContextSpeechQueueTimer.Start()
+    }
+    return $true
+}
+
+# 同一时刻只保留一条“正在生成/朗读”的线，避免提醒、问候和聊天同时抢同一个气泡与声卡。
+function Invoke-ContextSpeechQueue {
+    if ($null -ne $script:ContextSpeechJob) { return }
+    if ($script:ContextSpeechQueue.Count -eq 0) { return }
+    if ($script:ChatBusy -or $null -ne $script:ChatApiProcess) { return }
+    if ($null -ne $script:VoiceHttpTask -or $script:SpeechPlaybackTimer.Enabled) { return }
+    if ($null -ne $script:SpeechBubbleForm -and $script:SpeechBubbleForm.Visible) { return }
+    $item = $script:ContextSpeechQueue[0]
+    $script:ContextSpeechQueue.RemoveAt(0)
+    Write-ContextSpeechTrace ("START kind={0}" -f $item.Kind)
+    try {
+        Start-ContextSpeechJob -Job $item
+    }
+    catch {
+        Complete-ContextSpeechFailure -Job $item -Reason $_.Exception.Message
+    }
+}
+
+function Start-ContextSpeechJob {
+    param([object]$Job)
+    $config = Load-AiConfig
+    $apiUrl = [string]$config.apiUrl
+    if ([string]::IsNullOrWhiteSpace($apiUrl) -and -not [string]::IsNullOrWhiteSpace([string]$config.baseUrl)) {
+        $apiUrl = "$($config.baseUrl.TrimEnd('/'))/$(([string]$config.chatPath).TrimStart('/'))"
+    }
+    if ([string]::IsNullOrWhiteSpace($apiUrl)) {
+        Complete-ContextSpeechFailure -Job $Job -Reason "尚未配置 AI 服务地址。"
+        return
+    }
+    $runtime = Get-ChatRuntime
+    if (-not (Test-Path -LiteralPath $script:ContextSpeechHelperPath)) {
+        Complete-ContextSpeechFailure -Job $Job -Reason "缺少情境发言脚本 context_speech.py。"
+        return
+    }
+    $timeout = [Math]::Max(8, [Math]::Min([int]$config.timeoutSeconds, 20))
+    $messages = Get-ContextSpeechMessages -Kind ([string]$Job.Kind) -Data $Job.Data
+    $extraHeaders = @{}
+    $extraBody = @{}
+    try {
+        $parsedHeaders = Get-JsonObject -Json ([string]$config.extraHeaders) -Label "自定义请求头"
+        foreach ($property in $parsedHeaders.PSObject.Properties) { $extraHeaders[$property.Name] = [string]$property.Value }
+    }
+    catch { }
+    try {
+        $parsedBody = Get-JsonObject -Json ([string]$config.extraBody) -Label "附加请求参数"
+        foreach ($property in $parsedBody.PSObject.Properties) { $extraBody[$property.Name] = $property.Value }
+    }
+    catch { }
+    $requestPath = Join-Path $env:TEMP ("{0}-context-{1}-{2}.json" -f $script:TempFilePrefix, $PID, [Guid]::NewGuid().ToString("N"))
+    $resultPath = Join-Path $env:TEMP ("{0}-context-result-{1}.json" -f $script:TempFilePrefix, [Guid]::NewGuid().ToString("N"))
+    $payload = [ordered]@{
+        apiUrl = $apiUrl
+        apiKey = (Get-ApiKey)
+        model = [string]$config.model
+        temperature = [double]$config.temperature
+        timeoutSeconds = $timeout
+        extraHeaders = $extraHeaders
+        extraBody = $extraBody
+        messages = $messages
+        languageMode = (Get-PetLanguageMode)
+        translateToZh = (Get-PetText "prompts.translateToZh")
+        translateToEn = (Get-PetText "prompts.translateToEn")
+        resultPath = $resultPath
+    } | ConvertTo-Json -Depth 20
+    [System.IO.File]::WriteAllText($requestPath, $payload, [System.Text.UTF8Encoding]::new($false))
+
+    $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
+    $startInfo.FileName = [string]$runtime.Python
+    $startInfo.Arguments = "-I `"$($script:ContextSpeechHelperPath)`" --input `"$requestPath`""
+    $startInfo.UseShellExecute = $false
+    $startInfo.CreateNoWindow = $true
+    $startInfo.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.RedirectStandardError = $true
+    $startInfo.StandardOutputEncoding = [System.Text.UTF8Encoding]::new($false)
+    $startInfo.StandardErrorEncoding = [System.Text.UTF8Encoding]::new($false)
+    $process = [System.Diagnostics.Process]::new()
+    $process.StartInfo = $startInfo
+    if (-not $process.Start()) {
+        Remove-Item -LiteralPath $requestPath -Force -ErrorAction SilentlyContinue
+        Complete-ContextSpeechFailure -Job $Job -Reason "无法启动情境发言进程。"
+        return
+    }
+    $script:ContextSpeechJob = [pscustomobject]@{
+        Kind = [string]$Job.Kind
+        Data = $Job.Data
+        Process = $process
+        RequestPath = $requestPath
+        ResultPath = $resultPath
+        StartedAt = [DateTime]::UtcNow
+        PollDeadline = [DateTime]::UtcNow.AddSeconds(($timeout * 2) + 10)
+        TimeoutSeconds = $timeout
+    }
+    Write-ContextSpeechTrace ("PROCESS kind={0} timeout={1}s" -f $Job.Kind, $timeout)
+    Show-SpeechBubbleThinking -Kind ([string]$Job.Kind)
+    $script:ContextSpeechPollTimer.Start()
+}
+
+function Remove-ContextSpeechTempFiles {
+    param([object]$Job)
+    if ($null -eq $Job) { return }
+    foreach ($path in @([string]$Job.RequestPath, [string]$Job.ResultPath)) {
+        if (-not [string]::IsNullOrWhiteSpace($path)) {
+            try { Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue } catch { }
+        }
+    }
+}
+
+function Poll-ContextSpeechJob {
+    $job = $script:ContextSpeechJob
+    if ($null -eq $job) {
+        $script:ContextSpeechPollTimer.Stop()
+        return
+    }
+    try {
+        if ($null -ne $job.Process -and -not $job.Process.HasExited) {
+            if ([DateTime]::UtcNow -ge [DateTime]$job.PollDeadline) {
+                try { $job.Process.Kill() } catch { }
+                $script:ContextSpeechJob = $null
+                $script:ContextSpeechPollTimer.Stop()
+                Remove-ContextSpeechTempFiles -Job $job
+                Complete-ContextSpeechFailure -Job $job -Reason "AI 响应超时。"
+            }
+            return
+        }
+        $stdout = ""
+        $stderr = ""
+        $exitCode = -1
+        if ($null -ne $job.Process) {
+            $stdout = $job.Process.StandardOutput.ReadToEnd()
+            $stderr = $job.Process.StandardError.ReadToEnd()
+            $exitCode = $job.Process.ExitCode
+            try { $job.Process.Dispose() } catch { }
+            $job.Process = $null
+        }
+        $result = $null
+        if (Test-Path -LiteralPath $job.ResultPath) {
+            try {
+                $result = [System.IO.File]::ReadAllText($job.ResultPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+            }
+            catch { $result = $null }
+        }
+        $script:ContextSpeechJob = $null
+        $script:ContextSpeechPollTimer.Stop()
+        Remove-ContextSpeechTempFiles -Job $job
+        if ($null -ne $result -and [bool]$result.ok) {
+            Complete-ContextSpeechResult -Job $job -Result $result
+        }
+        else {
+            $reason = ""
+            if ($null -ne $result -and -not [string]::IsNullOrWhiteSpace([string]$result.error)) {
+                $reason = [string]$result.error
+            }
+            elseif (-not [string]::IsNullOrWhiteSpace($stderr)) {
+                $reason = $stderr.Trim()
+            }
+            elseif (-not [string]::IsNullOrWhiteSpace($stdout)) {
+                try {
+                    $parsed = $stdout.Trim() | ConvertFrom-Json
+                    if ($null -ne $parsed.error) { $reason = [string]$parsed.error }
+                }
+                catch { $reason = $stdout.Trim() }
+            }
+            if ([string]::IsNullOrWhiteSpace($reason)) { $reason = "AI 请求失败（exit $exitCode）。" }
+            Complete-ContextSpeechFailure -Job $job -Reason $reason
+        }
+    }
+    catch {
+        $script:ContextSpeechJob = $null
+        $script:ContextSpeechPollTimer.Stop()
+        Remove-ContextSpeechTempFiles -Job $job
+        Complete-ContextSpeechFailure -Job $job -Reason $_.Exception.Message
+    }
+}
+
+function Add-ContextSpeechToChatHistory {
+    param([string]$Kind, [string]$Zh, [string]$En)
+    if ($Kind -notin @("reminder_confirm", "countdown_confirm", "reminder_missing", "command_unclear")) { return }
+    if ([string]::IsNullOrWhiteSpace($Zh) -and [string]::IsNullOrWhiteSpace($En)) { return }
+    $content = if ((Get-PetLanguageMode) -eq "zh" -or [string]::IsNullOrWhiteSpace($En)) { $Zh } else { "$En`n（$Zh）" }
+    if ([string]::IsNullOrWhiteSpace($content)) { return }
+    $script:ChatHistory += [pscustomobject]@{
+        role = "assistant"
+        content = $content
+        timestamp = [DateTime]::UtcNow.ToString("o")
+    }
+    try { Save-ChatHistory } catch { }
+    if ($null -ne $script:ChatHistoryBox -and -not $script:ChatHistoryBox.IsDisposed) {
+        if ((Get-PetLanguageMode) -eq "zh" -or [string]::IsNullOrWhiteSpace($En)) {
+            Append-ChatLine -Speaker $script:PetName -Text $Zh
+        }
+        else {
+            Append-ChatLine -Speaker (Get-PetText "ui.speakerZh") -Text $Zh
+            Append-ChatLine -Speaker (Get-PetText "ui.speakerEn") -Text $En
+        }
+    }
+}
+
+function Complete-ContextSpeechResult {
+    param([object]$Job, [object]$Result)
+    try {
+        $mode = Get-PetLanguageMode
+        $zh = [string]$Result.zh
+        $en = [string]$Result.en
+        if ($mode -eq "zh") {
+            if ([string]::IsNullOrWhiteSpace($zh)) { $zh = $en }
+            $en = ""
+        }
+        if ([string]::IsNullOrWhiteSpace($zh) -and [string]::IsNullOrWhiteSpace($en)) {
+            throw "AI 没有返回可用的台词。"
+        }
+        Write-ContextSpeechTrace ("OK kind={0} zhLen={1} enLen={2}" -f $Job.Kind, $zh.Length, $en.Length)
+        Add-ContextSpeechToChatHistory -Kind ([string]$Job.Kind) -Zh $zh -En $en
+        if ($Job.Kind -eq "farewell") {
+            $script:FarewellSpeechStarted = $true
+        }
+        if ($mode -eq "zh") {
+            Speak-Text -Text $zh -Chinese $zh -ChineseOnly -Kind ([string]$Job.Kind)
+        }
+        elseif (-not [string]::IsNullOrWhiteSpace($en)) {
+            Speak-Text -Text $en -English $en -Chinese $zh -Kind ([string]$Job.Kind)
+        }
+        else {
+            # 外语翻译失败时至少把已有的中文显示出来；不吞掉这次提醒/回应。
+            Speak-Text -Text $zh -Chinese $zh -ChineseOnly -Kind ([string]$Job.Kind)
+        }
+        if ($Job.Kind -eq "farewell") {
+            # 语音关闭时 Start-SpeechReveal 会推进到 complete，由完成钩子触发关闭；
+            # 语音开启时由 Finish-SpeechPlayback/Complete-SpeechBubbleReveal 触发。
+            # 若没有进入朗读流程，安全计时器会兜底关闭。
+        }
+    }
+    catch {
+        Complete-ContextSpeechFailure -Job $Job -Reason $_.Exception.Message
+    }
+}
+
+function Complete-ContextSpeechFailure {
+    param([object]$Job, [string]$Reason)
+    if ([string]::IsNullOrWhiteSpace($Reason)) { $Reason = "未知错误。" }
+    $script:LastContextSpeechError = $Reason
+    $flatReason = ($Reason -replace '\s+', ' ').Trim()
+    if ($flatReason.Length -gt 400) { $flatReason = $flatReason.Substring(0, 400) + "…" }
+    Write-ContextSpeechTrace ("FAIL kind={0} reason={1}" -f [string]$Job.Kind, $flatReason)
+    try { Hide-SpeechBubble } catch { }
+    $fallback = Get-ContextSpeechFallbackText -Kind ([string]$Job.Kind) -Data $Job.Data
+    if (-not [string]::IsNullOrWhiteSpace($fallback)) {
+        Show-TransientSpeechBubble -Text $fallback
+    }
+    if ($Job.Kind -eq "farewell") {
+        $script:PendingFarewellClose = $true
+        $script:FarewellSpeechStarted = $false
+        $script:CloseAfterFarewellTimer.Interval = 700
+        $script:CloseAfterFarewellTimer.Start()
+    }
+}
+
+function Stop-ContextSpeechJob {
+    param([switch]$DiscardQueue)
+    if ($null -ne $script:ContextSpeechJob) {
+        $job = $script:ContextSpeechJob
+        $script:ContextSpeechJob = $null
+        if ($null -ne $job.Process) {
+            try { if (-not $job.Process.HasExited) { $job.Process.Kill() } } catch { }
+            try { $job.Process.Dispose() } catch { }
+            $job.Process = $null
+        }
+        Remove-ContextSpeechTempFiles -Job $job
+    }
+    if ($null -ne $script:ContextSpeechPollTimer) { $script:ContextSpeechPollTimer.Stop() }
+    if ($DiscardQueue -and $null -ne $script:ContextSpeechQueue) {
+        $script:ContextSpeechQueue.Clear()
+    }
+}
+
+# 用户开始新的对话时，正在生成的随机/问候类发言让位；重要提醒/确认重新排队等聊完再说。
+function Stop-ContextSpeechForChat {
+    if ($null -eq $script:ContextSpeechJob) { return }
+    $job = $script:ContextSpeechJob
+    $requeue = $job.Kind -in @("reminder_due", "countdown_due", "reminder_confirm", "countdown_confirm")
+    Stop-ContextSpeechJob
+    if ($requeue -and $null -ne $script:ContextSpeechQueue) {
+        $script:ContextSpeechQueue.Insert(0, [pscustomobject]@{ Kind = $job.Kind; Data = $job.Data })
+    }
+    if ($null -ne $script:SpeechBubbleForm -and $script:SpeechBubbleForm.Visible -and $script:SpeechBubblePhase -eq "waiting") {
+        Hide-SpeechBubble
+    }
+    Write-ContextSpeechTrace ("YIELD_FOR_CHAT kind={0} requeue={1}" -f [string]$job.Kind, $requeue)
+}
+
+function Start-FarewellCloseAfterSpeech {
+    if (-not $script:FarewellPending -or -not $script:FarewellSpeechStarted) { return }
+    $script:CloseAfterFarewellTimer.Interval = 900
+    $script:CloseAfterFarewellTimer.Start()
 }
 
 function Check-Reminders {
@@ -4771,15 +5332,27 @@ function Check-Reminders {
     $changed = $false
     foreach ($reminder in @($script:Reminders)) {
         if (-not $reminder.fired -and $now -ge [DateTime]$reminder.fireDate) {
-            Fire-CustomReminder -Reminder $reminder
+            $reminder.fired = $true
             $changed = $true
+            Request-ContextSpeech -Kind "reminder_due" -Data @{
+                Time = [string]$reminder.time
+                Label = [string]$reminder.text
+            } | Out-Null
         }
     }
 
     if ($null -ne $script:CountdownEndsAt -and $now -ge $script:CountdownEndsAt) {
+        $doneLabel = [string]$script:CountdownLabel
+        $doneMinutes = ""
+        if ($null -ne $script:CountdownTotalSeconds -and [int]$script:CountdownTotalSeconds -gt 0) {
+            $doneMinutes = [string][int][Math]::Round([int]$script:CountdownTotalSeconds / 60)
+        }
         $script:CountdownEndsAt = $null
         Hide-CountdownBubble
-        Play-CountdownFinished
+        Request-ContextSpeech -Kind "countdown_due" -Data @{
+            Label = $doneLabel
+            Minutes = $doneMinutes
+        } | Out-Null
         $changed = $true
     }
 
@@ -4791,137 +5364,11 @@ function Check-Reminders {
     $today = $now.ToString("yyyy-MM-dd")
     if ($script:MorningReminderEnabled -and $hm -eq $script:MorningReminderTime -and $script:LastMorningDate -ne $today) {
         $script:LastMorningDate = $today
-        Play-MorningReminder
+        Request-ContextSpeech -Kind "morning" -Data @{ Time = $hm } | Out-Null
     }
     if ($script:NightReminderEnabled -and $hm -eq $script:NightReminderTime -and $script:LastNightDate -ne $today) {
         $script:LastNightDate = $today
-        Play-NightReminder
-    }
-}
-
-function Start-ReminderGeneration {
-    param([string]$Id, [string]$Text, [string]$Time)
-
-    $runtime = Get-ChatRuntime
-    $config = Load-AiConfig
-    $persona = [string]$config.personaPrompt
-    $wordingPrompt = Get-PetText "prompts.reminderWording"
-    if ([string]::IsNullOrWhiteSpace($wordingPrompt)) {
-        # 提醒措辞提示词留空：不做 AI 改写，到点按提醒原文显示/朗读。
-        return
-    }
-    $model = $script:ActiveVoiceModel
-    if ($null -eq $model) {
-        $model = Get-VoiceModels | Select-Object -First 1
-    }
-    if ($null -eq $model) {
-        return
-    }
-    $engine = [string]$model.engine
-    $refAudio = ""
-    $promptText = ""
-    if ($engine -ne "piper") {
-        $refAudio = Join-Path $model.basePath ([string]$model.referenceAudio)
-        $promptText = (Get-Content -Raw -LiteralPath (Join-Path $model.basePath ([string]$model.referenceText))).Trim()
-    }
-    $ttsLang = if ((Get-PetLanguageMode) -eq "zh") { "zh" } else { Get-PetSpeechLanguageCode }
-    $ttsUrl = "$(([string]$model.apiUrl).TrimEnd('/'))/tts"
-    $audioPath = Join-Path $env:TEMP ("{0}-reminder-{1}.wav" -f $script:TempFilePrefix, [Guid]::NewGuid().ToString("N"))
-    $reqPath = Join-Path $env:TEMP ("{0}-reminder-req-{1}.json" -f $script:TempFilePrefix, [Guid]::NewGuid().ToString("N"))
-    $resPath = Join-Path $env:TEMP ("{0}-reminder-res-{1}.json" -f $script:TempFilePrefix, [Guid]::NewGuid().ToString("N"))
-
-    $apiUrl = [string]$config.apiUrl
-    if ([string]::IsNullOrWhiteSpace($apiUrl) -and -not [string]::IsNullOrWhiteSpace([string]$config.baseUrl)) {
-        $apiUrl = "$($config.baseUrl.TrimEnd('/'))/$(([string]$config.chatPath).TrimStart('/'))"
-    }
-    $payload = [ordered]@{
-        apiUrl = $apiUrl
-        apiKey = (Get-ApiKey)
-        model = [string]$config.model
-        persona = $persona
-        wordingPrompt = $wordingPrompt
-        time = $Time
-        text = $Text
-        ttsUrl = $ttsUrl
-        ttsLang = $ttsLang
-        refAudio = $refAudio
-        promptText = $promptText
-        audioPath = $audioPath
-        resultPath = $resPath
-    } | ConvertTo-Json -Depth 10
-    [System.IO.File]::WriteAllText($reqPath, $payload, [System.Text.UTF8Encoding]::new($false))
-
-    $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
-    $startInfo.FileName = [string]$runtime.Python
-    $startInfo.Arguments = "-I `"$($script:ReminderGenHelperPath)`" --input `"$reqPath`""
-    $startInfo.UseShellExecute = $false
-    $startInfo.CreateNoWindow = $true
-    $startInfo.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
-    $process = [System.Diagnostics.Process]::new()
-    $process.StartInfo = $startInfo
-    if (-not $process.Start()) {
-        throw "无法启动提醒语音生成进程。"
-    }
-    $script:ReminderGenJobs += [pscustomobject]@{
-        Id = $Id
-        Process = $process
-        RequestPath = $reqPath
-        ResultPath = $resPath
-        AudioPath = $audioPath
-    }
-    if ($null -eq $script:ReminderGenPollTimer) {
-        $script:ReminderGenPollTimer = [System.Windows.Forms.Timer]::new()
-        $script:ReminderGenPollTimer.Interval = 600
-        $script:ReminderGenPollTimer.Add_Tick({ Poll-ReminderGeneration })
-    }
-    $script:ReminderGenPollTimer.Start()
-}
-
-function Poll-ReminderGeneration {
-    if ($null -eq $script:ReminderGenJobs -or $script:ReminderGenJobs.Count -eq 0) {
-        if ($null -ne $script:ReminderGenPollTimer) {
-            $script:ReminderGenPollTimer.Stop()
-        }
-        return
-    }
-    $stillRunning = @()
-    foreach ($job in @($script:ReminderGenJobs)) {
-        try {
-            if (-not $job.Process.HasExited) {
-                $stillRunning += $job
-                continue
-            }
-            if (Test-Path -LiteralPath $job.ResultPath) {
-                try {
-                    $res = [System.IO.File]::ReadAllText($job.ResultPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
-                    if ($res.ok) {
-                        foreach ($reminder in $script:Reminders) {
-                            if ([string]$reminder.id -eq [string]$job.Id) {
-                                if (-not [string]::IsNullOrWhiteSpace([string]$res.zh)) { $reminder.zh = [string]$res.zh }
-                                if (-not [string]::IsNullOrWhiteSpace([string]$res.en)) { $reminder.en = [string]$res.en }
-                                if (-not [string]::IsNullOrWhiteSpace([string]$res.audio)) {
-                                    $reminder.audio = [string]$res.audio
-                                    $script:ReminderTempAudio += [string]$res.audio
-                                }
-                            }
-                        }
-                    }
-                }
-                catch {
-                    # 结果解析失败则保持气泡降级。
-                }
-            }
-            $job.Process.Dispose()
-            Remove-Item -LiteralPath $job.ResultPath -Force -ErrorAction SilentlyContinue
-            Remove-Item -LiteralPath $job.RequestPath -Force -ErrorAction SilentlyContinue
-        }
-        catch {
-            # 单个任务清理失败不影响其它任务。
-        }
-    }
-    $script:ReminderGenJobs = $stillRunning
-    if ($script:ReminderGenJobs.Count -eq 0 -and $null -ne $script:ReminderGenPollTimer) {
-        $script:ReminderGenPollTimer.Stop()
+        Request-ContextSpeech -Kind "night" -Data @{ Time = $hm } | Out-Null
     }
 }
 
@@ -4955,15 +5402,7 @@ function Add-Reminder {
     }
     $script:Reminders += $reminder
     Save-Reminders
-    # 语音后台异步生成（气泡文本兜底），不阻塞。
-    if ($script:VoiceEnabled) {
-        try {
-            Start-ReminderGeneration -Id $reminderId -Text $text -Time $time
-        }
-        catch {
-            # 后台生成启动失败时，到点只显示气泡文本。
-        }
-    }
+    # 不再提前生成/缓存提醒台词与音频：到点那一刻由统一的 AI 情境发言临时生成。
     return $reminder
 }
 
@@ -5067,7 +5506,7 @@ function Show-ReminderDialog {
         $sender.FindForm().Close()
     })
     # 不占用按钮 Tag（Set-ButtonStyle 用 Tag 存悬停配色），改用脚本变量承载控件引用。
-    $script:ReminderDialogControls = @{ Time = $timeBox; Content = $textBox; Error = $errorLabel }
+    $script:ReminderDialogControls = @{ Time = $timeBox; Content = $textBox; Error = $errorLabel; OK = $okButton }
     $okButton.Add_Click({
         param($sender, $eventArgs)
         try {
@@ -5101,15 +5540,8 @@ function Show-ReminderDialog {
             }
             Add-Reminder -FireAt $fireDate -Text $text | Out-Null
             $sender.FindForm().Close()
-            $reminderBubble = if ($script:VoiceEnabled) {
-                Get-PetText "replies.reminderBubblePending" @{ time = $time; label = $text }
-            }
-            else {
-                Get-PetText "replies.reminderBubble" @{ time = $time; label = $text }
-            }
-            if (-not [string]::IsNullOrWhiteSpace($reminderBubble)) {
-                Show-TransientSpeechBubble -Text $reminderBubble
-            }
+            # 确认语由 AI 按当下情境临时生成（双语 + 语音），不再显示预置的纯中文气泡。
+            Request-ContextSpeech -Kind "reminder_confirm" -Data @{ Time = $fireDate.ToString("HH:mm"); When = (Get-FriendlyReminderTime -FireAt $fireDate); Label = $text; Source = "dialog" } | Out-Null
         }
         catch {
             $script:ReminderDialogControls.Error.Text = $_.Exception.Message
@@ -5202,7 +5634,7 @@ function Show-CountdownDialog {
         $sender.FindForm().Close()
     })
     # 不占用按钮 Tag（Set-ButtonStyle 用 Tag 存悬停配色），改用脚本变量承载控件引用。
-    $script:CountdownDialogControls = @{ Minutes = $minBox; Label = $labelBox; Error = $errorLabel }
+    $script:CountdownDialogControls = @{ Minutes = $minBox; Label = $labelBox; Error = $errorLabel; OK = $okButton }
     $okButton.Add_Click({
         param($sender, $eventArgs)
         try {
@@ -5219,15 +5651,8 @@ function Show-CountdownDialog {
             }
             Start-Countdown -Minutes $minutes -Label $labelBox.Text.Trim()
             $sender.FindForm().Close()
-            $countdownBubble = if ([string]::IsNullOrWhiteSpace($script:CountdownLabel)) {
-                Get-PetText "replies.countdownDialogStarted" @{ minutes = [string]$minutes }
-            }
-            else {
-                Get-PetText "replies.countdownDialogStartedLabeled" @{ label = [string]$script:CountdownLabel; minutes = [string]$minutes }
-            }
-            if (-not [string]::IsNullOrWhiteSpace($countdownBubble)) {
-                Show-TransientSpeechBubble -Text $countdownBubble
-            }
+            # 确认语由 AI 按当下情境临时生成（双语 + 语音），不再显示预置的纯中文气泡。
+            Request-ContextSpeech -Kind "countdown_confirm" -Data @{ Minutes = $minutes; Label = $labelBox.Text.Trim(); Source = "dialog" } | Out-Null
         }
         catch {
             $script:CountdownDialogControls.Error.Text = $_.Exception.Message
@@ -5845,31 +6270,31 @@ function Start-FarewellAndClose {
     }
     $script:FarewellPending = $true
     Hide-QuickInput
-    $entry = Get-RandomVoiceLibraryEntry -Category "farewell"
-    if (-not $script:VoiceEnabled -or $null -eq $entry) {
-        # 声音关闭或无语音条目时，仍以文字气泡告别，让人感受到槲寄生的告别。
-        if ($null -ne $entry) {
-            Show-TransientSpeechBubble -Text $entry.zh
-            $script:CloseAfterFarewellTimer.Interval = 2000
-        }
-        else {
-            $farewellFallback = Get-PetText "replies.farewellFallback"
-            if (-not [string]::IsNullOrWhiteSpace($farewellFallback)) {
-                Show-TransientSpeechBubble -Text $farewellFallback
-            }
-            $script:CloseAfterFarewellTimer.Interval = 1500
-        }
-        $script:CloseAfterFarewellTimer.Start()
-        return
+    # 告别语同样由 AI 按当下情境临时生成；生成、朗读完成后再关闭。
+    # 先停掉正在进行的对话/语音，避免告别气泡被旧回复覆盖。
+    if ($null -ne $script:ChatApiProcess) {
+        Stop-ChatApiProcess
+        $script:ChatApiContext = $null
     }
-    $duration = Play-VoiceLibraryEntry -Entry $entry
-    if ($duration -le 0) {
-        $script:AllowClose = $true
-        $script:Form.Close()
-        return
+    $script:ChatBusy = $false
+    Stop-VoiceSynthesisRequest
+    $script:SpeechBubbleRevealTimer.Stop()
+    $script:SpeechBubbleHideTimer.Stop()
+    $script:SpeechPlaybackTimer.Stop()
+    Hide-SpeechBubble
+    if ($null -ne $script:CurrentVoicePlayer) {
+        try { $script:CurrentVoicePlayer.Stop() } catch { }
+        try { $script:CurrentVoicePlayer.Dispose() } catch { }
+        $script:CurrentVoicePlayer = $null
     }
-    $script:CloseAfterFarewellTimer.Interval = [Math]::Max(800, $duration + 700)
+    Stop-ContextSpeechJob -DiscardQueue
+    $script:FarewellSpeechStarted = $false
+    $script:PendingFarewellClose = $true
+    # 安全兜底：AI 卡住或 TTS 一直不结束时，也保证最终退出（正常路径会提前关闭）。
+    $script:CloseAfterFarewellTimer.Interval = 65000
     $script:CloseAfterFarewellTimer.Start()
+    Request-ContextSpeech -Kind "farewell" -Data @{} | Out-Null
+    Invoke-ContextSpeechQueue
 }
 
 function Invoke-VoiceFallback {
@@ -6065,18 +6490,8 @@ $script:OpeningGreetingTimer.Add_Tick({
         return
     }
     $script:OpeningGreetingPlayed = $true
-    $entry = Get-RandomVoiceLibraryEntry -Category "opening"
-    if ($null -eq $entry) {
-        return
-    }
-    if (-not $script:VoiceEnabled) {
-        # 声音关闭时仍以文字气泡问候，让槲寄生不至于无声无息。
-        Show-TransientSpeechBubble -Text $entry.zh
-        return
-    }
-    if (Play-VoiceLibraryEntry -Entry $entry) {
-        # 播放成功后无需额外处理。
-    }
+    # 开场白也由 AI 按当前时间/最近对话临时生成；不预置、不缓存。
+    Request-ContextSpeech -Kind "opening" -Data @{} | Out-Null
 })
 
 $script:CloseAfterFarewellTimer.Add_Tick({
@@ -6757,6 +7172,7 @@ function Complete-SpeechBubbleReveal {
         $script:SpeechBubbleHideTimer.Interval = Get-PetInt "behavior.bubbleDurationMs" 8000
         $script:SpeechBubbleHideTimer.Start()
     }
+    if ($script:SpeechPlaybackCompleted) { Start-FarewellCloseAfterSpeech }
 }
 
 function Finish-SpeechPlayback {
@@ -6766,6 +7182,7 @@ function Finish-SpeechPlayback {
         $script:SpeechBubbleHideTimer.Stop()
         $script:SpeechBubbleHideTimer.Interval = Get-PetInt "behavior.bubbleDurationMs" 8000
         $script:SpeechBubbleHideTimer.Start()
+        Start-FarewellCloseAfterSpeech
     }
 }
 
@@ -7425,8 +7842,6 @@ function Invoke-PetCommand {
         [string]$Source
     )
 
-    $confirmZh = ""
-    $confirmEn = ""
     try {
         Note-Interaction
         # 写入聊天窗口（若已打开）与持久化历史
@@ -7439,58 +7854,39 @@ function Invoke-PetCommand {
 
         if ($Command.Action -eq 'countdown') {
             Start-Countdown -Minutes $Command.Minutes -Label $Command.Label
-            $label = if ([string]::IsNullOrWhiteSpace($Command.Label)) { "专注时段" } else { $Command.Label }
-            $confirmZh = Get-PetText "replies.countdownCommandStarted" @{ label = $label; minutes = [string]$Command.Minutes }
-            $confirmEn = Get-PetText "replies.countdownCommandStartedEn" @{ label = $label; minutes = [string]$Command.Minutes }
+            Request-ContextSpeech -Kind "countdown_confirm" -Data @{
+                Minutes = [int]$Command.Minutes
+                Label = [string]$Command.Label
+                Source = "command"
+            } | Out-Null
         }
         elseif ($Command.Action -eq 'reminder') {
             if ([string]::IsNullOrWhiteSpace($Command.Label)) {
-                $confirmZh = Get-PetText "replies.reminderNoLabel"
-                $confirmEn = Get-PetText "replies.reminderNoLabelEn"
+                Request-ContextSpeech -Kind "reminder_missing" -Data @{
+                    UserText = $Text
+                    Source = "command"
+                } | Out-Null
             }
             else {
                 Add-Reminder -FireAt $Command.FireAt -Text $Command.Label | Out-Null
-                $time12 = $Command.FireAt.ToString("h:mm tt", [System.Globalization.CultureInfo]::GetCultureInfo('en-US'))
                 $time24 = $Command.FireAt.ToString('HH:mm')
-                $confirmZh = Get-PetText "replies.reminderConfirmed" @{ time = $time24; label = [string]$Command.Label }
-                $confirmEn = Get-PetText "replies.reminderConfirmedEn" @{ time = $time12; time12 = $time12; time24 = $time24 }
+                Request-ContextSpeech -Kind "reminder_confirm" -Data @{
+                    Time = $time24
+                    When = (Get-FriendlyReminderTime -FireAt $Command.FireAt)
+                    Label = [string]$Command.Label
+                    Source = "command"
+                } | Out-Null
             }
         }
         else {
             return
         }
-
-        if (-not [string]::IsNullOrWhiteSpace($confirmZh)) {
-            Append-ChatLine -Speaker $script:PetName -Text $confirmZh
-            $script:ChatHistory += [pscustomobject]@{
-                role = "assistant"
-                content = $confirmZh
-                timestamp = [DateTime]::UtcNow.ToString("o")
-            }
-        }
     }
     catch {
-        $confirmZh = Get-PetText "replies.commandNotUnderstood"
-        $confirmEn = Get-PetText "replies.commandNotUnderstoodEn"
-        if (-not [string]::IsNullOrWhiteSpace($confirmZh)) {
-            Append-ChatLine -Speaker $script:PetName -Text $confirmZh
-        }
-    }
-
-    if ((Get-PetLanguageMode) -eq "zh") {
-        $confirmEn = ""
-    }
-    # 回复模板留空时静默跳过（不弹空气泡、不合成语音）。
-    if ([string]::IsNullOrWhiteSpace($confirmZh) -and [string]::IsNullOrWhiteSpace($confirmEn)) {
-        return
-    }
-    if ((Get-PetLanguageMode) -eq "zh") {
-        # 说中文模式：直接朗读中文，气泡只显示中文。
-        Speak-Text -Text $confirmZh -Chinese $confirmZh -ChineseOnly
-    }
-    else {
-        # 外语模式：语音只读外语原文，气泡显示外语原文 + 括号中文（声音关时静音只显示气泡）。
-        Speak-Text -Text $confirmEn -English $confirmEn -Chinese $confirmZh
+        Request-ContextSpeech -Kind "command_unclear" -Data @{
+            UserText = $Text
+            Source = "command"
+        } | Out-Null
     }
 }
 
@@ -7554,12 +7950,15 @@ function Send-ChatText {
         return
     }
 
+    # 用户新的发言优先：正在生成的随机搭话/问候让位；重要提醒与确认会重新排队。
+    Stop-ContextSpeechForChat
+
     $script:AiConfig = Load-AiConfig
     $hasApiUrl = -not [string]::IsNullOrWhiteSpace([string]$script:AiConfig.apiUrl)
     $hasLegacyUrl = -not [string]::IsNullOrWhiteSpace([string]$script:AiConfig.baseUrl)
     if (-not $hasApiUrl -and -not $hasLegacyUrl) {
         Hide-SpeechBubble
-        Show-AiSettingsDialog
+        Show-AiSettingsDialog -Page "ai"
         return
     }
 
@@ -7630,15 +8029,12 @@ function Send-IdleSpeech {
         return $false
     }
 
-    # 空闲主动说话只播放预生成语音库，不调用 AI 临时生成。
-    $libraryEntry = Get-RandomVoiceLibraryEntry -Category "idle"
-    if ($null -ne $libraryEntry) {
-        Play-VoiceLibraryEntry -Entry $libraryEntry | Out-Null
-        Schedule-NextAutoWalk
-        return $true
+    # 空闲主动搭话：由 AI 按当前时间与最近对话临时生成，不再使用预置语音库。
+    if (-not (Test-ContextSpeechPending -Kind "idle")) {
+        Request-ContextSpeech -Kind "idle" -Data @{} | Out-Null
     }
     Schedule-NextAutoWalk
-    return $false
+    return $true
 }
 
 function Open-ChatWindow {
@@ -8561,40 +8957,31 @@ $walkItem = New-MenuItem -Text "立即散步" -OnClick {
     Note-Interaction
     if ($script:IsWalking) { Stop-Walking } else { Start-Walking }
 }
-$chatItem = New-MenuItem -Text "和我说话" -OnClick {
+$chatItem = New-MenuItem -Text "和我说话…" -OnClick {
     Note-Interaction
     Open-ChatWindow
 }
-$aiSettingsItem = New-MenuItem -Text "AI 接口设置" -OnClick {
+$aiSettingsItem = New-MenuItem -Text "设置…" -OnClick {
     Note-Interaction
-    Show-AiSettingsDialog
+    Show-AiSettingsDialog -Page "ai"
 }
-$voiceToggleItem = New-MenuItem -Text "声音开关" -Checkable $true -Checked $true -OnClick {
+$voiceToggleItem = New-MenuItem -Text "声音" -Checkable $true -Checked $true -OnClick {
     $script:VoiceEnabled = $voiceToggleItem.Checked
+    if ($script:VoiceEnabled) {
+        try { Ensure-VoiceApi } catch { }
+    }
     Save-Settings
     Show-TransientSpeechBubble -Text $(if ($script:VoiceEnabled) { "声音已开启" } else { "声音已关闭" })
 }
-$clearMemoryItem = New-MenuItem -Text "清除聊天记忆" -OnClick {
-    $script:ChatHistory = @()
-    Save-ChatHistory
-    if ($null -ne $script:ChatHistoryBox) {
-        $script:ChatHistoryBox.Clear()
-    }
-    [System.Windows.Forms.MessageBox]::Show((Get-PetText "ui.chatCleared"), $script:PetName) | Out-Null
-}
-$voiceModelsItem = New-MenuItem -Text "导入声音模型" -OnClick {
-    Note-Interaction
-    Show-VoiceModelImportDialog
-}
-$todoItem = New-MenuItem -Text "待办事项" -OnClick {
+$todoItem = New-MenuItem -Text "待办事项…" -OnClick {
     Note-Interaction
     Show-TodoManagerWindow
 }
-$reminderItem = New-MenuItem -Text "提醒" -OnClick {
+$reminderItem = New-MenuItem -Text "提醒…" -OnClick {
     Note-Interaction
     Show-ReminderManagerWindow
 }
-$countdownItem = New-MenuItem -Text "倒计时" -OnClick {
+$countdownItem = New-MenuItem -Text "倒计时…" -OnClick {
     Note-Interaction
     # 有进行中的倒计时则直接看进度，否则进入设置。
     if ($null -ne $script:CountdownEndsAt -and $script:CountdownEndsAt -gt [DateTime]::Now) {
@@ -8648,21 +9035,19 @@ $contextMenu.Font = [System.Drawing.Font]::new("Microsoft YaHei UI", 9)
 $contextMenu.ShowImageMargin = $false
 $contextMenu.Padding = [System.Windows.Forms.Padding]::new(5)
 $contextMenu.Renderer = [System.Windows.Forms.ToolStripProfessionalRenderer]::new([PetMenuColorTable]::new())
+$contextMenu.Items.Add($chatItem) | Out-Null
+$contextMenu.Items.Add($todoItem) | Out-Null
+$contextMenu.Items.Add($reminderItem) | Out-Null
+$contextMenu.Items.Add($countdownItem) | Out-Null
+$contextMenu.Items.Add([System.Windows.Forms.ToolStripSeparator]::new()) | Out-Null
+$contextMenu.Items.Add($actionMenuItem) | Out-Null
 $contextMenu.Items.Add($walkItem) | Out-Null
 $contextMenu.Items.Add($autoWalkItem) | Out-Null
 $contextMenu.Items.Add($idleSpeechItem) | Out-Null
 $contextMenu.Items.Add($idleActionItem) | Out-Null
-$contextMenu.Items.Add($actionMenuItem) | Out-Null
 $contextMenu.Items.Add([System.Windows.Forms.ToolStripSeparator]::new()) | Out-Null
-$contextMenu.Items.Add($chatItem) | Out-Null
 $contextMenu.Items.Add($aiSettingsItem) | Out-Null
 $contextMenu.Items.Add($voiceToggleItem) | Out-Null
-$contextMenu.Items.Add($voiceModelsItem) | Out-Null
-$contextMenu.Items.Add([System.Windows.Forms.ToolStripSeparator]::new()) | Out-Null
-$contextMenu.Items.Add($todoItem) | Out-Null
-$contextMenu.Items.Add($reminderItem) | Out-Null
-$contextMenu.Items.Add($countdownItem) | Out-Null
-$contextMenu.Items.Add($clearMemoryItem) | Out-Null
 $contextMenu.Items.Add([System.Windows.Forms.ToolStripSeparator]::new()) | Out-Null
 $contextMenu.Items.Add($smallerItem) | Out-Null
 $contextMenu.Items.Add($largerItem) | Out-Null
@@ -8830,7 +9215,6 @@ $script:Form.Add_MouseWheel({
 
 $script:Form.Add_Shown({
     Clear-GeneratedSpeechCache
-    Load-VoiceLibrary
     $script:AiConfig = Load-AiConfig
     Load-ChatHistory
     Load-Todos
@@ -8866,6 +9250,7 @@ $script:Form.Add_Shown({
     }
     Load-Reminders
     $script:AutoWalkTimer.Start()
+    $script:ContextSpeechQueueTimer.Start()
     $script:OpeningGreetingTimer.Start()
     $script:ReminderCheckTimer = [System.Windows.Forms.Timer]::new()
     $script:ReminderCheckTimer.Interval = 30000
@@ -8923,6 +9308,17 @@ $script:Form.Add_FormClosed({
     $script:SpeechPlaybackTimer.Stop()
     $script:OpeningGreetingTimer.Stop()
     $script:CloseAfterFarewellTimer.Stop()
+    if ($null -ne $script:ContextSpeechPollTimer) {
+        $script:ContextSpeechPollTimer.Stop()
+        $script:ContextSpeechPollTimer.Dispose()
+        $script:ContextSpeechPollTimer = $null
+    }
+    if ($null -ne $script:ContextSpeechQueueTimer) {
+        $script:ContextSpeechQueueTimer.Stop()
+        $script:ContextSpeechQueueTimer.Dispose()
+        $script:ContextSpeechQueueTimer = $null
+    }
+    Stop-ContextSpeechJob -DiscardQueue
     if ($null -ne $script:AutoUpdateCheckTimer) {
         $script:AutoUpdateCheckTimer.Stop()
         $script:AutoUpdateCheckTimer.Dispose()
@@ -8945,29 +9341,6 @@ $script:Form.Add_FormClosed({
         $script:ReminderCheckTimer.Dispose()
         $script:ReminderCheckTimer = $null
     }
-    if ($null -ne $script:ReminderGenPollTimer) {
-        $script:ReminderGenPollTimer.Stop()
-        $script:ReminderGenPollTimer.Dispose()
-        $script:ReminderGenPollTimer = $null
-    }
-    foreach ($job in @($script:ReminderGenJobs)) {
-        try {
-            if (-not $job.Process.HasExited) {
-                $job.Process.Kill()
-            }
-            $job.Process.Dispose()
-        }
-        catch { }
-        Remove-Item -LiteralPath $job.RequestPath -Force -ErrorAction SilentlyContinue
-        Remove-Item -LiteralPath $job.ResultPath -Force -ErrorAction SilentlyContinue
-    }
-    $script:ReminderGenJobs = @()
-    foreach ($audio in $script:ReminderTempAudio) {
-        if (-not [string]::IsNullOrWhiteSpace($audio) -and (Test-Path -LiteralPath $audio)) {
-            try { [System.IO.File]::Delete($audio) } catch { }
-        }
-    }
-    $script:ReminderTempAudio = @()
     Save-Todos
     if ($null -ne $script:TodoManagerWindow -and -not $script:TodoManagerWindow.IsDisposed) {
         $script:TodoManagerWindow.Close()
@@ -9130,6 +9503,284 @@ if ($ChatSmokeTest) {
     Write-Host "Chat smoke reply zh: $($bilingual.zh)"
     Write-Host "Chat smoke reply en: $($bilingual.en)"
     exit 0
+}
+
+if ($InteractionSpeechSmokeTest) {
+    # 真实端到端联调（真实 AI + 真实 Piper 语音，隔离数据）：
+    # 聊天指令倒计时/提醒确认 → 到点 → 界面弹窗设置 → 确认/到点气泡必须双语 + 语音正常。
+    $script:SettingsDirectory = Join-Path $PSScriptRoot "voice-runtime\smoke-settings"
+    [System.IO.Directory]::CreateDirectory($script:SettingsDirectory) | Out-Null
+    $script:ChatHistoryPath = Join-Path $script:SettingsDirectory "chat-history.json"
+    $script:SettingsPath = Join-Path $script:SettingsDirectory "settings.json"
+    $script:TodosPath = Join-Path $script:SettingsDirectory "todos.json"
+    $script:RemindersPath = Join-Path $script:SettingsDirectory "reminders.json"
+    foreach ($path in @($script:SettingsPath, $script:ChatHistoryPath, $script:RemindersPath, $script:TodosPath)) {
+        Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    }
+    $script:ChatHistory = @()
+    $script:Reminders = @()
+    $script:CountdownEndsAt = $null
+    $script:CountdownLabel = ""
+    $script:CountdownTotalSeconds = $null
+    $script:AiConfig = Load-AiConfig
+    $script:ActiveVoiceModel = Get-VoiceModels | Select-Object -First 1
+    if ($null -eq $script:ActiveVoiceModel) { throw "未找到语音模型。" }
+    $script:VoiceEnabled = $true
+    $script:IdleSpeechEnabled = $false
+    $script:AutoWalkEnabled = $false
+    $script:IdleActionRandomEnabled = $false
+    $script:OpeningGreetingPlayed = $true
+    $script:Form.Show()
+    [System.Windows.Forms.Application]::DoEvents()
+    $script:OpeningGreetingTimer.Stop()
+    if ($null -ne $script:ReminderCheckTimer) { $script:ReminderCheckTimer.Stop() }
+    $script:AutoWalkEnabled = $false
+    $script:IdleSpeechEnabled = $false
+    $script:IdleActionRandomEnabled = $false
+
+    $voiceDeadline = [DateTime]::UtcNow.AddSeconds(35)
+    while (-not (Test-VoiceApiReady) -and [DateTime]::UtcNow -lt $voiceDeadline) {
+        [System.Windows.Forms.Application]::DoEvents()
+        Start-Sleep -Milliseconds 120
+    }
+    if (-not (Test-VoiceApiReady)) { throw "语音服务未就绪。" }
+
+    $resetBubble = {
+        try { Hide-SpeechBubble } catch { }
+        $script:SpeechBubblePhase = ""
+        $script:SpeechBubbleFullText = ""
+        $script:SpeechPlaybackCompleted = $false
+        $script:LastContextSpeechError = ""
+        $script:VoiceUnavailable = $false
+        $script:PendingSpeechEnglish = ""
+        $script:PendingSpeechChinese = ""
+        [System.Windows.Forms.Application]::DoEvents()
+        Start-Sleep -Milliseconds 250
+    }
+    $waitSpeech = {
+        param([string]$Label, [int]$Seconds = 75)
+        $deadline = [DateTime]::UtcNow.AddSeconds($Seconds)
+        while ([DateTime]::UtcNow -lt $deadline) {
+            [System.Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 70
+            if (-not [string]::IsNullOrWhiteSpace($script:LastContextSpeechError)) {
+                throw "$Label 失败：$($script:LastContextSpeechError)"
+            }
+            if ($script:SpeechBubblePhase -eq "complete" -and $script:SpeechPlaybackCompleted -and
+                -not [string]::IsNullOrWhiteSpace($script:SpeechBubbleFullText)) { break }
+        }
+        if ($script:SpeechBubblePhase -ne "complete" -or -not $script:SpeechPlaybackCompleted) {
+            throw "$Label 等待语音/气泡完成超时（phase=$($script:SpeechBubblePhase) playback=$($script:SpeechPlaybackCompleted)）"
+        }
+        $en = [string]$script:PendingSpeechEnglish
+        $zh = [string]$script:PendingSpeechChinese
+        if ([string]::IsNullOrWhiteSpace($en) -or [string]::IsNullOrWhiteSpace($zh)) {
+            throw "$Label 气泡不是双语（en=$($en.Length) zh=$($zh.Length)）"
+        }
+        if (-not $script:SpeechBubbleFullText.Contains($en) -or -not $script:SpeechBubbleFullText.Contains($zh)) {
+            throw "$Label 气泡文本缺少外语或中文。"
+        }
+        if ([bool]$script:VoiceUnavailable) { throw "$Label 语音合成失败（走了静音兜底）。" }
+        $shortEn = ($en -replace '\s+', ' ').Trim()
+        if ($shortEn.Length -gt 54) { $shortEn = $shortEn.Substring(0, 54) + "…" }
+        $shortZh = ($zh -replace '\s+', ' ').Trim()
+        if ($shortZh.Length -gt 54) { $shortZh = $shortZh.Substring(0, 54) + "…" }
+        Write-Host "OK:   [$Label] 原文=$shortEn | 中文=$shortZh"
+    }
+
+    try {
+        # 1) 聊天指令：倒计时确认 + 到点
+        & $resetBubble
+        Send-ChatText -Text "倒计时 1 分钟" -Source "window"
+        & $waitSpeech "指令倒计时确认"
+        if ($null -eq $script:CountdownEndsAt) { throw "倒计时未启动。" }
+        $lastAssistant = @($script:ChatHistory | Where-Object { $_.role -eq "assistant" } | Select-Object -Last 1)
+        if ($lastAssistant.Count -eq 0) { throw "倒计时确认未写入聊天记录。" }
+        & $resetBubble
+        $historyBefore = @($script:ChatHistory).Count
+        $script:CountdownEndsAt = [DateTime]::Now.AddSeconds(-1)
+        Check-Reminders
+        & $waitSpeech "指令倒计时到点"
+        if (@($script:ChatHistory).Count -ne $historyBefore) { throw "倒计时到点不应追加聊天记录。" }
+
+        # 2) 聊天指令：提醒确认 + 到点
+        & $resetBubble
+        $reminderCountBefore = @($script:Reminders).Count
+        Send-ChatText -Text "1分钟后提醒我喝水" -Source "window"
+        & $waitSpeech "指令提醒确认"
+        $newReminders = @($script:Reminders | Where-Object { -not $_.fired })
+        if ($newReminders.Count -le $reminderCountBefore) { throw "提醒未创建。" }
+        & $resetBubble
+        $historyBefore = @($script:ChatHistory).Count
+        $newReminders[0].fireDate = [DateTime]::Now.AddSeconds(-1).ToString("o")
+        Check-Reminders
+        & $waitSpeech "指令提醒到点"
+        if (@($script:ChatHistory).Count -ne $historyBefore) { throw "提醒到点不应追加聊天记录。" }
+
+        # 3) 界面倒计时弹窗：OK 后走 AI 确认
+        & $resetBubble
+        $dlgTimer = [System.Windows.Forms.Timer]::new()
+        $dlgTimer.Interval = 350
+        $dlgTimer.Add_Tick({
+            param($sender, $eventArgs)
+            $sender.Stop()
+            $controls = $script:CountdownDialogControls
+            if ($null -eq $controls -or $null -eq $controls.OK) { return }
+            $controls.Minutes.Text = "2"
+            if ($null -ne $controls.Label.Tag) { $controls.Label.Tag.ShowingPlaceholder = $false }
+            $controls.Label.ForeColor = $script:Theme.Text
+            $controls.Label.Text = "界面倒计时测试"
+            $controls.OK.PerformClick()
+        })
+        $dlgTimer.Start()
+        Show-CountdownDialog
+        $dlgTimer.Dispose()
+        & $waitSpeech "界面倒计时确认"
+        if ($script:CountdownLabel -ne "界面倒计时测试") { throw "界面倒计时备注未保存。" }
+
+        # 4) 界面提醒弹窗：OK 后走 AI 确认
+        & $resetBubble
+        $reminderCountBefore = @($script:Reminders).Count
+        $dlgTimer = [System.Windows.Forms.Timer]::new()
+        $dlgTimer.Interval = 350
+        $dlgTimer.Add_Tick({
+            param($sender, $eventArgs)
+            $sender.Stop()
+            $controls = $script:ReminderDialogControls
+            if ($null -eq $controls -or $null -eq $controls.OK) { return }
+            $controls.Time.Text = [DateTime]::Now.AddMinutes(12).ToString("HH:mm")
+            if ($null -ne $controls.Content.Tag) { $controls.Content.Tag.ShowingPlaceholder = $false }
+            $controls.Content.ForeColor = $script:Theme.Text
+            $controls.Content.Text = "给妈妈打电话"
+            $controls.OK.PerformClick()
+        })
+        $dlgTimer.Start()
+        Show-ReminderDialog
+        $dlgTimer.Dispose()
+        & $waitSpeech "界面提醒确认"
+        if (@($script:Reminders).Count -le $reminderCountBefore) { throw "界面提醒未创建。" }
+        if (@($script:Reminders | Where-Object { $_.text -eq "给妈妈打电话" }).Count -eq 0) { throw "界面提醒内容未按填写值保存。" }
+
+        # 5) 界面倒计时到点：AI 到点台词
+        & $resetBubble
+        $historyBefore = @($script:ChatHistory).Count
+        $script:CountdownEndsAt = [DateTime]::Now.AddSeconds(-1)
+        Check-Reminders
+        & $waitSpeech "界面倒计时到点"
+        if (@($script:ChatHistory).Count -ne $historyBefore) { throw "界面倒计时到点不应追加聊天记录。" }
+
+        # 6) 界面提醒到点：AI 到点台词
+        & $resetBubble
+        $historyBefore = @($script:ChatHistory).Count
+        $pendingReminder = @($script:Reminders | Where-Object { -not $_.fired } | Select-Object -Last 1)
+        if ($pendingReminder.Count -eq 0) { throw "没有待触发的界面提醒。" }
+        $pendingReminder[0].fireDate = [DateTime]::Now.AddSeconds(-1).ToString("o")
+        Check-Reminders
+        & $waitSpeech "界面提醒到点"
+        if (@($script:ChatHistory).Count -ne $historyBefore) { throw "界面提醒到点不应追加聊天记录。" }
+
+        Write-Host "InteractionSpeechSmokeTest: PASS"
+        Hide-SpeechBubble
+        try { & (Join-Path $PSScriptRoot "stop-voice-api.ps1") } catch { }
+        $script:AllowClose = $true
+        $script:Form.Close()
+        [System.Windows.Forms.Application]::DoEvents()
+        [Environment]::Exit(0)
+    }
+    catch {
+        Write-Host "InteractionSpeechSmokeTest: FAIL - $($_.Exception.Message) @ $($_.InvocationInfo.ScriptLineNumber)"
+        try { Hide-SpeechBubble } catch { }
+        try { & (Join-Path $PSScriptRoot "stop-voice-api.ps1") } catch { }
+        [Environment]::Exit(1)
+    }
+}
+
+if ($ContextSpeechSmokeTest) {
+    # 真实 AI 情境发言联调：不预置台词，逐场景验证 AI 生成 zh/en，再走统一的 Speak-Text 气泡渲染。
+    # 使用用户真实 AI 配置，但聊天历史/设置/提醒全部写入 smoke-settings，不碰正式数据。
+    $script:SettingsDirectory = Join-Path $PSScriptRoot "voice-runtime\smoke-settings"
+    [System.IO.Directory]::CreateDirectory($script:SettingsDirectory) | Out-Null
+    $script:ChatHistoryPath = Join-Path $script:SettingsDirectory "chat-history.json"
+    $script:SettingsPath = Join-Path $script:SettingsDirectory "settings.json"
+    $script:TodosPath = Join-Path $script:SettingsDirectory "todos.json"
+    $script:RemindersPath = Join-Path $script:SettingsDirectory "reminders.json"
+    $script:AiConfig = Load-AiConfig
+    Load-ChatHistory
+    $script:VoiceEnabled = $false
+    $script:IdleSpeechEnabled = $false
+    $script:AutoWalkEnabled = $false
+    $scenarios = @(
+        @{ Kind = "reminder_confirm"; Data = @{ Time = "20:30"; Label = "喝水"; Source = "dialog" } },
+        @{ Kind = "countdown_confirm"; Data = @{ Minutes = 25; Label = "专注写作"; Source = "dialog" } },
+        @{ Kind = "reminder_due"; Data = @{ Time = "20:30"; Label = "喝水" } },
+        @{ Kind = "countdown_due"; Data = @{ Minutes = 25; Label = "专注写作" } },
+        @{ Kind = "opening"; Data = @{} },
+        @{ Kind = "idle"; Data = @{} },
+        @{ Kind = "morning"; Data = @{ Time = "08:30" } },
+        @{ Kind = "night"; Data = @{ Time = "23:30" } },
+        @{ Kind = "farewell"; Data = @{} },
+        @{ Kind = "reminder_missing"; Data = @{ UserText = "提醒我一下" } },
+        @{ Kind = "command_unclear"; Data = @{ UserText = "那个啥一下" } }
+    )
+    $mode = Get-PetLanguageMode
+    $fail = 0
+    try {
+        foreach ($scenario in $scenarios) {
+            $kind = [string]$scenario.Kind
+            $script:LastContextSpeechError = ""
+            $script:SpeechBubblePhase = ""
+            $script:SpeechBubbleFullText = ""
+            $script:PendingSpeechEnglish = ""
+            $script:PendingSpeechChinese = ""
+            try { Hide-SpeechBubble } catch { }
+            $script:ContextSpeechPollTimer.Stop()
+            $script:ContextSpeechJob = $null
+            $script:ContextSpeechQueue.Clear()
+            [void](Request-ContextSpeech -Kind $kind -Data $scenario.Data)
+            $deadline = [DateTime]::UtcNow.AddSeconds(65)
+            while (($null -ne $script:ContextSpeechJob -or $script:ContextSpeechQueue.Count -gt 0) -and [DateTime]::UtcNow -lt $deadline) {
+                [System.Windows.Forms.Application]::DoEvents()
+                Start-Sleep -Milliseconds 60
+            }
+            if ($null -ne $script:ContextSpeechJob -or $script:ContextSpeechQueue.Count -gt 0) {
+                throw "context speech timeout: $kind"
+            }
+            $revealDeadline = [DateTime]::UtcNow.AddSeconds(20)
+            while ($script:SpeechBubblePhase -ne "complete" -and [DateTime]::UtcNow -lt $revealDeadline) {
+                [System.Windows.Forms.Application]::DoEvents()
+                Start-Sleep -Milliseconds 50
+            }
+            $enText = [string]$script:PendingSpeechEnglish
+            $zhText = [string]$script:PendingSpeechChinese
+            $ok = ([string]::IsNullOrWhiteSpace($script:LastContextSpeechError)) -and
+                ($script:SpeechBubblePhase -eq "complete") -and
+                (-not [string]::IsNullOrWhiteSpace($zhText))
+            if ($mode -ne "zh") {
+                $ok = $ok -and (-not [string]::IsNullOrWhiteSpace($enText))
+                $ok = $ok -and $script:SpeechBubbleFullText.Contains($enText) -and $script:SpeechBubbleFullText.Contains($zhText)
+            }
+            if ($ok) {
+                $shortEn = ($enText -replace '\s+', ' ').Trim()
+                if ($shortEn.Length -gt 70) { $shortEn = $shortEn.Substring(0, 70) + "…" }
+                $shortZh = ($zhText -replace '\s+', ' ').Trim()
+                if ($shortZh.Length -gt 70) { $shortZh = $shortZh.Substring(0, 70) + "…" }
+                Write-Host "OK:   [$kind] 原文=$shortEn | 中文=$shortZh"
+            }
+            else {
+                $fail++
+                Write-Host "FAIL: [$kind] phase=$($script:SpeechBubblePhase) err=$($script:LastContextSpeechError) en=$($enText.Length) zh=$($zhText.Length)"
+            }
+            Hide-SpeechBubble
+            [System.Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 300
+        }
+    }
+    catch {
+        $fail++
+        Write-Host "FAIL: exception $($_.Exception.Message) @ $($_.InvocationInfo.ScriptLineNumber)"
+    }
+    Write-Host "ContextSpeechSmokeTest: $(if ($fail -eq 0) { 'PASS' } else { "FAIL ($fail)" })"
+    [Environment]::Exit($(if ($fail -eq 0) { 0 } else { 1 }))
 }
 
 if ($ConversationSmokeTest) {
@@ -9330,6 +9981,8 @@ if ($QuickChatSmokeTest) {
 }
 
 if ($IdleSpeechSmokeTest) {
+    # 空闲主动说话：验证“入队 AI 情境发言”，再注入一条合成结果走真实 TTS / 气泡链路。
+    # 不调用真实 AI，不碰正式数据；气泡必须双语，空闲搭话不追加到聊天历史。
     $script:SettingsDirectory = Join-Path $PSScriptRoot "voice-runtime\smoke-settings"
     [System.IO.Directory]::CreateDirectory($script:SettingsDirectory) | Out-Null
     $script:ChatHistoryPath = Join-Path $script:SettingsDirectory "chat-history.json"
@@ -9337,18 +9990,26 @@ if ($IdleSpeechSmokeTest) {
     $script:TodosPath = Join-Path $script:SettingsDirectory "todos.json"
     $script:RemindersPath = Join-Path $script:SettingsDirectory "reminders.json"
     $script:AiConfig = Load-AiConfig
-    Load-VoiceLibrary
-    if (@(Get-VoiceLibraryEntries -Category "idle").Count -eq 0) {
-        # 台词库为空（例如新建的桌宠档案）时，仅在内存里补一条测试台词用于冒烟。
-        $script:VoiceLibrary += [pscustomobject]@{ id = "smoke-idle"; category = "idle"; zh = "测试空闲台词"; en = "Smoke idle line."; audio = "" }
-    }
     Load-ChatHistory
+    $script:ActiveVoiceModel = Get-VoiceModels | Select-Object -First 1
     $script:VoiceEnabled = $true
     $script:IdleSpeechEnabled = $true
     $historyCount = @($script:ChatHistory).Count
-    Send-IdleSpeech
+    try { Hide-SpeechBubble } catch { }
+    $script:ContextSpeechQueue.Clear()
+    $script:ContextSpeechJob = $null
+    Send-IdleSpeech | Out-Null
+    if (-not (Test-ContextSpeechPending -Kind "idle")) {
+        throw "Send-IdleSpeech did not queue an AI context line."
+    }
+    $script:ContextSpeechQueue.Clear()
+    Complete-ContextSpeechResult -Job ([pscustomobject]@{ Kind = "idle"; Data = @{} }) -Result ([pscustomobject]@{
+        ok = $true
+        zh = "测试空闲台词：今天的风很温柔。"
+        en = "The wind is gentle today. Stay with me for a while."
+    })
     # 无预录音频的台词会现场合成语音，气泡在合成完成后才出现，需要泵消息等待。
-    $appearDeadline = [DateTime]::UtcNow.AddSeconds(25)
+    $appearDeadline = [DateTime]::UtcNow.AddSeconds(30)
     while (-not ($null -ne $script:SpeechBubbleForm -and $script:SpeechBubbleForm.Visible) -and
         [DateTime]::UtcNow -lt $appearDeadline) {
         [System.Windows.Forms.Application]::DoEvents()
@@ -9359,7 +10020,7 @@ if ($IdleSpeechSmokeTest) {
     }
 
     $script:IdleSpeechSmokeTimedOut = $false
-    $idleSmokeDeadline = [DateTime]::UtcNow.AddSeconds(45)
+    $idleSmokeDeadline = [DateTime]::UtcNow.AddSeconds(60)
     $idleSmokeTimer = [System.Windows.Forms.Timer]::new()
     $idleSmokeTimer.Interval = 50
     $idleSmokeTimer.Add_Tick({
@@ -9384,6 +10045,9 @@ if ($IdleSpeechSmokeTest) {
     }
     if ([string]::IsNullOrWhiteSpace([string]$script:SpeechBubbleFullText)) {
         throw "Idle speech bubble was empty."
+    }
+    if ($script:SpeechBubbleFullText -notmatch "原文" -or $script:SpeechBubbleFullText -notmatch "中文") {
+        throw "Idle speech bubble was not bilingual."
     }
     if (@($script:ChatHistory).Count -ne $historyCount) {
         throw "Idle speech should not be appended to chat history."
@@ -9474,6 +10138,128 @@ if ($CommandParseTest) {
     }
     Write-Host ("CommandParseTest: {0} passed, {1} failed" -f ($cases.Count - $fail), $fail)
     [Environment]::Exit($(if ($fail -gt 0) { 1 } else { 0 }))
+}
+
+if ($ContextSpeechTest) {
+    # 离线单测：情境提示词包含正确事实；指令/到点只入 AI 队列，不直接显示旧纯中文模板；断网有中性系统兜底。
+    $fail = 0
+    $check = {
+        param([string]$Name, [bool]$Condition, [string]$Detail = "")
+        if ($Condition) { Write-Host "OK:   $Name" }
+        else { $script:ContextTestFailures++; Write-Host "FAIL: $Name $Detail" }
+    }
+    $script:ContextTestFailures = 0
+    try {
+        $script:VoiceEnabled = $false
+        $script:IdleSpeechEnabled = $false
+        $script:AutoWalkEnabled = $false
+        $script:ContextSpeechQueue.Clear()
+        $script:ContextSpeechJob = $null
+        $script:LastContextSpeechError = ""
+        try { Hide-SpeechBubble } catch { }
+
+        $menuTexts = @($contextMenu.Items | ForEach-Object {
+            if ($_ -is [System.Windows.Forms.ToolStripSeparator]) { "---" } else { [string]$_.Text }
+        })
+        & $check "右键一级菜单不含旧 AI 接口设置" (-not ($menuTexts -contains "AI 接口设置"))
+        & $check "右键提供统一入口 设置… 与 声音" (($menuTexts -contains "设置…") -and ($menuTexts -contains "声音"))
+        & $check "右键前四项为互动工具" ((@($menuTexts[0..3]) -join "|") -eq "和我说话…|待办事项…|提醒…|倒计时…") (($menuTexts[0..3]) -join "|")
+        & $check "旧导入声音模型/清除聊天记忆不在右键" (-not ($menuTexts -contains "导入声音模型") -and -not ($menuTexts -contains "清除聊天记忆"))
+
+        $msgs = @(Get-ContextSpeechMessages -Kind "reminder_confirm" -Data @{ Time = "20:30"; When = "今天 20:30（约 5 分钟后）"; Label = "喝水"; Source = "dialog" })
+        & $check "情境提示词为 system + user 两条" ($msgs.Count -eq 2 -and $msgs[0].role -eq "system" -and $msgs[1].role -eq "user")
+        & $check "提醒确认提示词带时间与内容" ($msgs[0].content -match '提醒时间' -and $msgs[0].content -match '必须准确说出提醒时间' -and $msgs[1].content -match '喝水' -and $msgs[1].content -match '20:30')
+        & $check "情境提示词要求双语输出" ($msgs[0].content -match '输出固定为两行')
+        & $check "情境提示词不包含旧预置确认句" (-not ($msgs[0].content -match '好的，\{minutes\}') -and -not ($msgs[1].content -match '好的，\{minutes\}'))
+
+        $kindCases = @(
+            @{ Kind = "opening"; Data = @{}; Must = "刚刚启动" },
+            @{ Kind = "idle"; Data = @{}; Must = "安静" },
+            @{ Kind = "farewell"; Data = @{}; Must = "关闭" },
+            @{ Kind = "morning"; Data = @{ Time = "08:30" }; Must = "早晨" },
+            @{ Kind = "night"; Data = @{ Time = "23:30" }; Must = "深夜" },
+            @{ Kind = "countdown_confirm"; Data = @{ Minutes = 25; Label = "专注写作" }; Must = "25" },
+            @{ Kind = "reminder_due"; Data = @{ Time = "20:30"; Label = "喝水" }; Must = "喝水" },
+            @{ Kind = "countdown_due"; Data = @{ Minutes = 25; Label = "专注写作" }; Must = "25" },
+            @{ Kind = "reminder_missing"; Data = @{ UserText = "提醒我一下" }; Must = "提醒我一下" },
+            @{ Kind = "command_unclear"; Data = @{ UserText = "那个啥一下" }; Must = "那个啥一下" }
+        )
+        foreach ($case in $kindCases) {
+            $m = @(Get-ContextSpeechMessages -Kind ([string]$case.Kind) -Data $case.Data)
+            $joined = ($m[0].content + "`n" + $m[1].content)
+            & $check "情境 $($case.Kind) 带关键信息" ($m.Count -eq 2 -and $joined.Contains([string]$case.Must) -and $msgs[0].content -match '输出固定为两行')
+        }
+        & $check "提醒到点系统兜底含内容" ((Get-ContextSpeechFallbackText -Kind "reminder_due" -Data @{ Time = "20:30"; Label = "喝水" }) -match '喝水')
+        & $check "倒计时到点系统兜底含备注" ((Get-ContextSpeechFallbackText -Kind "countdown_due" -Data @{ Minutes = 25; Label = "专注写作" }) -match '专注写作')
+        & $check "开场/道别失败时不显示旧预置台词" ([string]::IsNullOrWhiteSpace((Get-ContextSpeechFallbackText -Kind "opening" -Data @{})) -and [string]::IsNullOrWhiteSpace((Get-ContextSpeechFallbackText -Kind "farewell" -Data @{})))
+
+        # 聊天指令：倒计时 → 本地计时立刻生效；确认只入 AI 队列；不再直接显示旧纯中文气泡/写预置助手文案。
+        $script:ChatHistory = @()
+        $script:Reminders = @()
+        $script:CountdownEndsAt = $null
+        $script:ContextSpeechQueue.Clear()
+        $cmd = Resolve-PetCommand -Text "倒计时 1 分钟"
+        Invoke-PetCommand -Command $cmd -Text "倒计时 1 分钟" -Source "window"
+        & $check "倒计时指令立即启动本地计时" ($null -ne $script:CountdownEndsAt)
+        & $check "倒计时确认进入 AI 队列" ($script:ContextSpeechQueue.Count -eq 1 -and $script:ContextSpeechQueue[0].Kind -eq "countdown_confirm" -and [int]$script:ContextSpeechQueue[0].Data.Minutes -eq 1)
+        & $check "指令确认不直接显示旧中文气泡" (-not ($null -ne $script:SpeechBubbleForm -and $script:SpeechBubbleForm.Visible))
+        & $check "确认前不写预置助手文案" (@($script:ChatHistory | Where-Object { $_.role -eq 'assistant' }).Count -eq 0)
+        Hide-CountdownBubble
+        $script:CountdownEndsAt = $null
+        $script:ContextSpeechQueue.Clear()
+
+        # 聊天指令：提醒 → 本地创建、不预生成 en/audio；确认入 AI 队列。
+        $script:ChatHistory = @()
+        $script:Reminders = @()
+        $cmd = Resolve-PetCommand -Text "1分钟后提醒我喝水"
+        Invoke-PetCommand -Command $cmd -Text "1分钟后提醒我喝水" -Source "window"
+        $newRem = @($script:Reminders)
+        & $check "提醒指令立即创建提醒" ($newRem.Count -eq 1 -and $newRem[0].text -eq "喝水")
+        & $check "提醒不再预生成外语或音频" ([string]::IsNullOrWhiteSpace([string]$newRem[0].en) -and [string]::IsNullOrWhiteSpace([string]$newRem[0].audio))
+        & $check "提醒确认进入 AI 队列" ($script:ContextSpeechQueue.Count -eq 1 -and $script:ContextSpeechQueue[0].Kind -eq "reminder_confirm" -and $script:ContextSpeechQueue[0].Data.Label -eq "喝水")
+        & $check "提醒确认尚未写入旧文案" (@($script:ChatHistory | Where-Object { $_.role -eq 'assistant' }).Count -eq 0)
+
+        # 提醒缺内容 → AI 询问；不再用旧模板。
+        $script:ContextSpeechQueue.Clear()
+        $script:Reminders = @()
+        $cmd = [pscustomobject]@{ Action = "reminder"; Minutes = 0; FireAt = [DateTime]::Now.AddMinutes(5); Label = "" }
+        Invoke-PetCommand -Command $cmd -Text "提醒我一下" -Source "window"
+        & $check "提醒缺内容改为 AI 询问" ($script:ContextSpeechQueue.Count -eq 1 -and $script:ContextSpeechQueue[0].Kind -eq "reminder_missing" -and $script:Reminders.Count -eq 0)
+        $script:ContextSpeechQueue.Clear()
+
+        # 到点：提醒 + 倒计时同时进入队列，先不弹旧气泡。
+        $script:Reminders = @([pscustomobject]@{ id = "ctx-r1"; fireDate = ([DateTime]::Now.AddMinutes(-1)).ToString("o"); time = "20:30"; text = "喝水"; zh = "喝水"; en = ""; audio = ""; fired = $false })
+        $script:CountdownEndsAt = [DateTime]::Now.AddSeconds(-1)
+        $script:CountdownLabel = "专注写作"
+        $script:CountdownTotalSeconds = 1500
+        Check-Reminders
+        $dueReminder = @($script:ContextSpeechQueue | Where-Object { $_.Kind -eq "reminder_due" })
+        $dueCountdown = @($script:ContextSpeechQueue | Where-Object { $_.Kind -eq "countdown_due" })
+        & $check "提醒到点进入 AI 队列" ($dueReminder.Count -eq 1 -and $dueReminder[0].Data.Label -eq "喝水" -and $script:Reminders[0].fired)
+        & $check "倒计时到点进入 AI 队列" ($dueCountdown.Count -eq 1 -and $dueCountdown[0].Data.Label -eq "专注写作")
+        & $check "到点不直接显示旧预置气泡" (-not ($null -ne $script:SpeechBubbleForm -and $script:SpeechBubbleForm.Visible))
+
+        # 断网/超时：只允许中性“系统通知”兜底，不冒充 AI 台词，不朗读。
+        $script:ContextSpeechQueue.Clear()
+        Hide-SpeechBubble
+        $script:SpeechBubblePhase = ""
+        $script:SpeechBubbleFullText = ""
+        Complete-ContextSpeechFailure -Job ([pscustomobject]@{ Kind = "reminder_due"; Data = @{ Time = "20:30"; Label = "喝水" } }) -Reason "模拟断网"
+        [System.Windows.Forms.Application]::DoEvents()
+        & $check "AI 失败时到点提醒以系统通知兜底" ($script:SpeechBubbleFullText -match '提醒到点了' -and $script:SpeechBubbleFullText -match '喝水')
+        Hide-SpeechBubble
+        $script:SpeechBubblePhase = ""
+        $script:SpeechBubbleFullText = ""
+        Complete-ContextSpeechFailure -Job ([pscustomobject]@{ Kind = "opening"; Data = @{} }) -Reason "模拟断网"
+        & $check "AI 失败时开场保持安静" ([string]::IsNullOrWhiteSpace($script:SpeechBubbleFullText))
+    }
+    catch {
+        $script:ContextTestFailures++
+        Write-Host "FAIL: exception $($_.Exception.Message) @ $($_.InvocationInfo.ScriptLineNumber)"
+    }
+    $fail = $script:ContextTestFailures
+    Write-Host "ContextSpeechTest: $(if ($fail -eq 0) { 'PASS' } else { "FAIL ($fail)" })"
+    [Environment]::Exit($(if ($fail -eq 0) { 0 } else { 1 }))
 }
 
 if ($CountdownBubbleSmokeTest) {
@@ -9751,7 +10537,8 @@ if ($SettingsSmokeTest) {
         }
     })
     $script:SettingsCaptureTimer.Start()
-    Show-AiSettingsDialog
+    $settingsSmokePage = if (-not [string]::IsNullOrWhiteSpace($env:DIEQI_SETTINGS_PAGE)) { [string]$env:DIEQI_SETTINGS_PAGE } else { "ai" }
+    Show-AiSettingsDialog -Page $settingsSmokePage
     if ($null -eq $script:ActiveSettingsDialog) {
         throw "Settings dialog did not open."
     }
@@ -10046,6 +10833,7 @@ if ($ActionSmokeTest) {
         [System.Windows.Forms.Application]::DoEvents()
         $ui = $script:SettingsUi
         & $check "设置窗已打开" ($null -ne $ui)
+        & $check "设置窗为 5 页新结构" ((@($script:SettingsNav.Keys) -join ",") -eq "ai,language,behavior,voice,advanced") "keys=$(@($script:SettingsNav.Keys) -join ',')"
         & $check "设置窗显示随机动作开关" ($null -ne $ui.IdleActionRandomCheck)
         & $check "设置窗显示当前 3 分钟间隔" ([string]$ui.IdleActionIntervalBox.Text -eq "3") "text=$($ui.IdleActionIntervalBox.Text)"
         & $check "随机动作状态文字说明会回到当前基础动作" ($ui.IdleActionStateLabel.Text -match '开启' -and $ui.IdleActionStateLabel.Text -match '当前基础动作') "text=$($ui.IdleActionStateLabel.Text)"

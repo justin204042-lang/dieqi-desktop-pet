@@ -1,5 +1,30 @@
 # 更新日志
 
+## v2.1.0 — 2026-12-19
+
+### 修复：设置提醒/倒计时后气泡只有中文、没有语音
+- 根因一：界面「添加提醒」/「倒计时」弹窗点击确定后，调用 `Show-TransientSpeechBubble` 直接显示 `replies.reminderBubble*` / `replies.countdownDialogStarted*` 纯中文模板——不调用 `Speak-Text`、不合成语音、也不带外语原文。旧模板里这两组本来就只有中文。
+- 根因二：提醒到点原本靠“设置时预生成” `zh/en/audio`；若当时 AI/TTS 失败或关闭了声音，到点只剩中文标签，气泡 `Start-SpeechReveal -ChineseOnly`，所以表现为“只有中文、没有语音”。倒计时到点走语音库（有外语+现场 TTS），因此正常。
+- 根因三：倒计时完成后才正常，是因为它走了另一条 `Play-CountdownFinished` → 语音库 → `Speak-Text -English -Chinese` 路径。
+- 修复：新增统一 **AI 情境发言**（`Request-ContextSpeech` + `voice-training/context_speech.py`），确认/到点/早晚/开关机/空闲/缺内容/没听懂全部按当下情境现场生成双语台词，再走统一 `Speak-Text`（Piper 现场合成）与双语气泡逐字显示；不再预生成、不缓存、到点不读旧 `reminder.zh/en/audio`。
+- AI 不可用时：提醒/确认显示中性的系统通知（不朗读、不冒充 AI 台词、不写聊天历史）；其他非关键场景保持安静。提醒/计时仍先本地生效，绝不被 AI 阻塞。
+
+### 新功能与重构
+- **统一 AI 情境发言**覆盖 11 种场景：`opening`、`idle`、`farewell`、`morning`、`night`、`reminder_confirm`、`reminder_due`、`countdown_confirm`、`countdown_due`、`reminder_missing`、`command_unclear`。提示词带入角色设定、当前日期/时间、事件事实、提醒内容/倒计时时长/备注、最近对话摘录（仅用于衔接）。缺少外语/中文时 helper 会补翻译一次。
+- **情境发言队列与仲裁**：同一时刻只占用一个气泡/声卡；聊天进行中等待；提醒/确认优先；用户发新消息时正在生成的随机搭话/问候让位，重要提醒/确认重新排队。告别时等 AI 告别语与语音结束再退出（安全兜底 65 秒）。
+- **菜单信息架构**：右键按「互动工具 → 动作/桌宠行为 → 设置/声音 → 外观 → 系统」分组；「AI 接口设置」更名为「设置…」；「声音开关」→「声音」；声音模型导入/清空聊天记录移入设置；「清除聊天记忆」更名为「清空聊天记录…」。
+- **设置窗重整为 5 页**：AI 与角色 / 语言与输出 / 行为与提醒 / 声音与存储 / 高级参数。全局底部开关栏取消，开关回到对应页面；「提示词 · 回应 · 文案」与语音库入口移除；只有 AI 页显示「测试连接」；所有开关/时间/间隔改为点保存才生效（取消不再偷偷应用）；时间字段严格校验 `HH:mm`。
+- **修复设置窗标题/右上角仍显示 v1.0**：改用 `app\VERSION` 的 `Get-AppVersionLabel`，不再读取用户旧档案里的 `versionLabel`。
+- **旧版预置台词体系下线**：删除 `app\voice-library\library.json`、`voice-training\reminder_gen.py`；`Add-Reminder` 不再预生成 `en/audio`；`replies` 只保留 busy/connectFailed/voiceNotReady 三个系统状态文案（不朗读）；默认档案/模板中的旧预置台词字段与提醒措辞提示词一并清理。
+- 语音：右键或设置里重新开启声音时主动 `Ensure-VoiceApi`，避免从静音启动后无法恢复。
+
+### 测试
+- 新增 `ContextSpeechTest`（离线 35 项断言）：右键新菜单结构；情境提示词关键信息、双语格式、确认/到点只入 AI 队列、不直接显示旧中文气泡、不预生成 en/audio、到点/缺内容入队、断网时系统兜底与开场安静。
+- 新增 `ContextSpeechSmokeTest`（真实 AI）：11 种情境全部生成非空外语原文 + 中文，经统一 `Speak-Text` 渲染双语气泡；实测输出记录在 `验收与维护说明.md`。
+- 新增 `InteractionSpeechSmokeTest`（真实 AI + 真实 Piper，隔离数据）：聊天指令倒计时/提醒确认与到点、界面倒计时/提醒弹窗确认与到点，共 8 次语音/气泡全部双语、`VoiceUnavailable=false`；同时校验界面提醒内容按输入值落库。
+- 调整 `IdleSpeechSmokeTest` 为验证“空闲入队 AI + 注入合成结果走真实 TTS/双语气泡、不写聊天历史”；移除已下线的 `VoiceLibrarySmokeTest`。
+- 最终默认套件：ActionCatalogTest、ActionDirectiveTest、ActionSmokeTest（30 断言，新增设置窗 5 页校验）、EmptyStateSmokeTest、CommandParseTest、ContextSpeechTest、SmokeTest、SettingsSmokeTest、TodoSmokeTest、ReminderSmokeTest、DialogSmokeTest、CountdownBubbleSmokeTest + VoiceSmokeTest、IdleSpeechSmokeTest = **14/14 PASS**。真实 AI 对话与动作联调另跑。
+
 ## v2.0.3 — 2026-12-19
 
 ### 修复

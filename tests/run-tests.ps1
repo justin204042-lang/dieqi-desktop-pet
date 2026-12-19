@@ -1,4 +1,4 @@
-﻿param(
+param(
     [switch]$IncludeLive,
     [switch]$IncludeVoice,
     [string]$PowerShellExe = ""
@@ -17,7 +17,7 @@ $testData = Join-Path $root "tests\.test-data"
 if (Test-Path -LiteralPath $testData) { Remove-Item -LiteralPath $testData -Recurse -Force -ErrorAction SilentlyContinue }
 New-Item -ItemType Directory -Force -Path $testData | Out-Null
 
-$tests = @("ActionCatalogTest", "ActionDirectiveTest", "ActionSmokeTest", "EmptyStateSmokeTest", "CommandParseTest", "SmokeTest", "SettingsSmokeTest", "TodoSmokeTest", "ReminderSmokeTest", "DialogSmokeTest", "VoiceLibrarySmokeTest", "CountdownBubbleSmokeTest")
+$tests = @("ActionCatalogTest", "ActionDirectiveTest", "ActionSmokeTest", "EmptyStateSmokeTest", "CommandParseTest", "ContextSpeechTest", "SmokeTest", "SettingsSmokeTest", "TodoSmokeTest", "ReminderSmokeTest", "DialogSmokeTest", "CountdownBubbleSmokeTest")
 if ($IncludeVoice) { $tests += @("VoiceSmokeTest", "IdleSpeechSmokeTest") }
 $results = @()
 foreach ($test in $tests) {
