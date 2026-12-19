@@ -949,8 +949,8 @@ function Get-DefaultPetProfile {
 {
   "name": "蝶祈",
   "appTitle": "蝶祈桌宠",
-  "version": "2.0.2",
-  "versionLabel": "v2.0.2",
+  "version": "2.0.3",
+  "versionLabel": "v2.0.3",
   "dataDirectory": "DieqiDesktopPet",
   "tempFilePrefix": "dieqi",
   "voicePort": 9881,
@@ -964,10 +964,7 @@ function Get-DefaultPetProfile {
     "frameIntervalMs": 83
   },
   "actions": {
-    "metadataFile": "assets\\actions.json",
-    "idleRandomEnabled": true,
-    "idleRandomMinSeconds": 22,
-    "idleRandomMaxSeconds": 48
+    "metadataFile": "assets\\actions.json"
   },
   "ui": {
     "settingsSubtitle": "连接你的 AI 服务，并定义蝶祈如何说话",
@@ -1035,9 +1032,7 @@ function Get-DefaultPetProfile {
     "windowDefaultWidth": 180,
     "windowDefaultHeight": 180,
     "windowMinWidth": 120,
-    "windowMaxWidth": 300,
-    "idleActionMinSeconds": 22,
-    "idleActionMaxSeconds": 48
+    "windowMaxWidth": 300
   },
   "update": {
     "repository": "",
@@ -1327,6 +1322,8 @@ $script:IsWalking = $false
 $script:IsAutoWalking = $false
 $script:AutoWalkEnabled = $true
 $script:IdleSpeechEnabled = $true
+$script:IdleActionRandomEnabled = $true
+$script:IdleActionIntervalMinutes = 3
 $script:AutoWalkEndsAt = [DateTime]::MaxValue
 $script:NextDirectionChangeAt = [DateTime]::UtcNow
 $script:LastInteractionAt = [DateTime]::UtcNow
@@ -1421,6 +1418,9 @@ $script:NextIdleActionAt = [DateTime]::MaxValue
 $script:LastIdleRandomActionId = ""
 $script:LastReplyActionId = ""
 $script:LastActionFinishedAt = [DateTime]::MinValue
+# 可选诊断：设置环境变量 DIEQI_ACTION_TRACE=<文件路径> 后记录动作排期/播放/回退，便于排查
+# “为什么没自动播放”。默认未设置，不产生任何日志或额外磁盘写入。
+$script:ActionTracePath = [Environment]::GetEnvironmentVariable("DIEQI_ACTION_TRACE")
 $script:VoiceRetryAttempted = $false
 $script:VoiceRetryTimer = $null
 $script:OpeningGreetingPlayed = $false
@@ -1527,7 +1527,7 @@ function Save-Settings {
     try {
         [System.IO.Directory]::CreateDirectory($script:SettingsDirectory) | Out-Null
         [ordered]@{
-            version = 13
+            version = 14
             left = $script:Form.Left
             top = $script:Form.Top
             width = $script:Form.Width
@@ -1535,6 +1535,8 @@ function Save-Settings {
             topmost = [bool]$script:Form.TopMost
             autoWalk = [bool]$script:AutoWalkEnabled
             idleSpeech = [bool]$script:IdleSpeechEnabled
+            idleActionRandomEnabled = [bool]$script:IdleActionRandomEnabled
+            idleActionIntervalMinutes = [int]$script:IdleActionIntervalMinutes
             baseAction = [string]$script:BaseActionId
             voiceEnabled = [bool]$script:VoiceEnabled
             voiceModel = if ($null -ne $script:ActiveVoiceModel) { $script:ActiveVoiceModel.id } else { "" }
@@ -1663,7 +1665,7 @@ function Restore-Settings {
         }
 
         $settings = Get-Content -Raw -LiteralPath $script:SettingsPath | ConvertFrom-Json
-        if ([int]$settings.version -notin @(12, 13)) {
+        if ([int]$settings.version -notin @(12, 13, 14)) {
             Set-PetSize $script:DefaultWidth
             Reset-PetPosition
             Schedule-NextAutoWalk
@@ -1678,6 +1680,15 @@ function Restore-Settings {
         $script:AutoWalkEnabled = [bool]$settings.autoWalk
         if ($null -ne $settings.idleSpeech) {
             $script:IdleSpeechEnabled = [bool]$settings.idleSpeech
+        }
+        if ($null -ne $settings.idleActionRandomEnabled) {
+            $script:IdleActionRandomEnabled = [bool]$settings.idleActionRandomEnabled
+        }
+        if ($null -ne $settings.idleActionIntervalMinutes) {
+            $parsedMinutes = 0
+            if ([int]::TryParse([string]$settings.idleActionIntervalMinutes, [ref]$parsedMinutes)) {
+                $script:IdleActionIntervalMinutes = [Math]::Max(1, [Math]::Min(120, $parsedMinutes))
+            }
         }
         if ($null -ne $settings.voiceEnabled) {
             $script:VoiceEnabled = [bool]$settings.voiceEnabled
@@ -1700,6 +1711,7 @@ function Restore-Settings {
         }
         $autoWalkItem.Checked = $script:AutoWalkEnabled
         $idleSpeechItem.Checked = $script:IdleSpeechEnabled
+        $idleActionItem.Checked = $script:IdleActionRandomEnabled
         $voiceToggleItem.Checked = $script:VoiceEnabled
         if ($null -ne $settings.voiceModel -and -not [string]::IsNullOrWhiteSpace([string]$settings.voiceModel)) {
             $selected = Get-VoiceModels | Where-Object { $_.id -eq [string]$settings.voiceModel } | Select-Object -First 1
@@ -1711,6 +1723,7 @@ function Restore-Settings {
         Clamp-WindowPosition
         Show-Idle
         Schedule-NextAutoWalk
+        Schedule-NextIdleAction
     }
     catch {
         Set-PetSize $script:DefaultWidth
@@ -3309,7 +3322,7 @@ function Show-AiSettingsDialog {
     $dialog = [System.Windows.Forms.Form]::new()
     $dialog.Text = "$($script:PetName)设置 $([string]$script:PetProfile['versionLabel'])"
     $dialog.ClientSize = [System.Drawing.Size]::new(1280, 1000)
-    $dialog.MinimumSize = [System.Drawing.Size]::new(1120, 840)
+    $dialog.MinimumSize = [System.Drawing.Size]::new(1120, 920)
     $dialog.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
     $dialog.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::Sizable
     $dialog.MaximizeBox = $true
@@ -3375,7 +3388,7 @@ function Show-AiSettingsDialog {
     $card.RowStyles.Add([System.Windows.Forms.RowStyle]::new([System.Windows.Forms.SizeType]::Absolute, 58)) | Out-Null
     $card.RowStyles.Add([System.Windows.Forms.RowStyle]::new([System.Windows.Forms.SizeType]::Absolute, 58)) | Out-Null
     $card.RowStyles.Add([System.Windows.Forms.RowStyle]::new([System.Windows.Forms.SizeType]::Absolute, 58)) | Out-Null
-    $card.RowStyles.Add([System.Windows.Forms.RowStyle]::new([System.Windows.Forms.SizeType]::Absolute, 340)) | Out-Null
+    $card.RowStyles.Add([System.Windows.Forms.RowStyle]::new([System.Windows.Forms.SizeType]::Absolute, 300)) | Out-Null
     $card.RowStyles.Add([System.Windows.Forms.RowStyle]::new([System.Windows.Forms.SizeType]::Absolute, 44)) | Out-Null
     $card.RowStyles.Add([System.Windows.Forms.RowStyle]::new([System.Windows.Forms.SizeType]::Absolute, 0)) | Out-Null
     $card.Add_SizeChanged({
@@ -3528,7 +3541,7 @@ function Show-AiSettingsDialog {
     $testButton.Text = "测试连接"
     $togglePanel = [System.Windows.Forms.Panel]::new()
     $togglePanel.Dock = [System.Windows.Forms.DockStyle]::Bottom
-    $togglePanel.Height = 118
+    $togglePanel.Height = 168
     $togglePanel.BackColor = [System.Drawing.Color]::FromArgb(31, 45, 38)
     $togglePanel.Add_Paint({
         param($sender, $eventArgs)
@@ -3584,7 +3597,60 @@ function Show-AiSettingsDialog {
     $timeHint.Location = [System.Drawing.Point]::new(538, 74)
     $timeHint.ForeColor = [System.Drawing.Color]::FromArgb(156, 148, 128)
     $timeHint.AutoSize = $true
-    $togglePanel.Controls.AddRange(@($autoWalkCheck, $idleSpeechCheck, $script:AutoWalkStateLabel, $script:IdleSpeechStateLabel, $morningCheck, $morningTimeResult.Container, $nightCheck, $nightTimeResult.Container, $timeHint))
+    # 空闲随机动作：独立开关 + 间隔（分钟）。不再藏在 pet-profile.json，也不再要求基础动作必须是 idle。
+    $idleActionCheck = New-ToggleSwitch -Text "空闲时随机播放动作" -Checked $script:IdleActionRandomEnabled -OnToggle {
+        param([bool]$checked)
+        $ui = $script:SettingsUi
+        if ($null -eq $ui) { return }
+        $minutes = $script:IdleActionIntervalMinutes
+        $parsed = 0
+        if ([int]::TryParse($ui.IdleActionIntervalBox.Text.Trim(), [ref]$parsed) -and $parsed -ge 1 -and $parsed -le 120) {
+            $minutes = $parsed
+        }
+        $ui.IdleActionStateLabel.Text = Get-IdleActionStateText -Enabled $checked -Minutes $minutes
+        $ui.IdleActionStateLabel.ForeColor = $(if ($checked) { $script:Theme.GreenBright } else { $script:Theme.TextFaint })
+    }
+    $idleActionCheck.Location = [System.Drawing.Point]::new(32, 104)
+    $idleActionCheck.Width = 260
+    $idleActionIntervalPrefix = New-Label "每隔"
+    $idleActionIntervalPrefix.Location = [System.Drawing.Point]::new(304, 108)
+    $idleActionIntervalPrefix.ForeColor = $script:Theme.TextDim
+    $idleActionIntervalResult = New-ModernTextBox -Text ([string]$script:IdleActionIntervalMinutes) -Height 32
+    $idleActionIntervalBox = $idleActionIntervalResult.TextBox
+    $idleActionIntervalBox.MaxLength = 3
+    $idleActionIntervalBox.TextAlign = [System.Windows.Forms.HorizontalAlignment]::Center
+    $idleActionIntervalResult.Container.Size = [System.Drawing.Size]::new(62, 32)
+    $idleActionIntervalResult.Container.Location = [System.Drawing.Point]::new(350, 100)
+    $idleActionIntervalUnit = New-Label "分钟随机播放一个动作"
+    $idleActionIntervalUnit.Location = [System.Drawing.Point]::new(424, 108)
+    $idleActionIntervalUnit.ForeColor = $script:Theme.TextDim
+    $idleActionIntervalHint = New-Label "（1–120 分钟）"
+    $idleActionIntervalHint.Location = [System.Drawing.Point]::new(598, 108)
+    $idleActionIntervalHint.ForeColor = $script:Theme.TextFaint
+    $idleActionStateLabel = New-Label (Get-IdleActionStateText -Enabled $script:IdleActionRandomEnabled -Minutes $script:IdleActionIntervalMinutes)
+    $idleActionStateLabel.Location = [System.Drawing.Point]::new(32, 134)
+    $idleActionStateLabel.ForeColor = $(if ($script:IdleActionRandomEnabled) { $script:Theme.GreenBright } else { $script:Theme.TextFaint })
+    $idleActionIntervalBox.Add_TextChanged({
+        param($sender, $eventArgs)
+        $ui = $script:SettingsUi
+        if ($null -eq $ui) { return }
+        $minutes = 0
+        if ([int]::TryParse($sender.Text.Trim(), [ref]$minutes) -and $minutes -ge 1 -and $minutes -le 120) {
+            $enabled = [bool]$ui.IdleActionRandomCheck.Tag.Checked
+            $ui.IdleActionStateLabel.Text = Get-IdleActionStateText -Enabled $enabled -Minutes $minutes
+            $ui.IdleActionStateLabel.ForeColor = $(if ($enabled) { $script:Theme.GreenBright } else { $script:Theme.TextFaint })
+        }
+        else {
+            $ui.IdleActionStateLabel.Text = "间隔请输入 1–120 的整数分钟"
+            $ui.IdleActionStateLabel.ForeColor = $script:Theme.Berry
+        }
+    })
+    $togglePanel.Controls.AddRange(@(
+        $autoWalkCheck, $idleSpeechCheck, $script:AutoWalkStateLabel, $script:IdleSpeechStateLabel,
+        $morningCheck, $morningTimeResult.Container, $nightCheck, $nightTimeResult.Container, $timeHint,
+        $idleActionCheck, $idleActionIntervalPrefix, $idleActionIntervalResult.Container, $idleActionIntervalUnit,
+        $idleActionIntervalHint, $idleActionStateLabel
+    ))
 
     $testButton.Size = [System.Drawing.Size]::new(104, 38)
     Set-ButtonStyle -Button $testButton -Kind "Ghost"
@@ -3628,6 +3694,9 @@ function Show-AiSettingsDialog {
         PersonaBox = $personaBox
         AutoWalkCheck = $autoWalkCheck
         IdleSpeechCheck = $idleSpeechCheck
+        IdleActionRandomCheck = $idleActionCheck
+        IdleActionIntervalBox = $idleActionIntervalBox
+        IdleActionStateLabel = $idleActionStateLabel
         MorningCheck = $morningCheck
         MorningTimeBox = $morningTimeBox
         NightCheck = $nightCheck
@@ -3669,6 +3738,11 @@ function Show-AiSettingsDialog {
             if ([string]::IsNullOrWhiteSpace($ui.UrlBox.Text)) {
                 throw "API 地址不能为空。"
             }
+            $intervalMinutes = 0
+            if (-not [int]::TryParse($ui.IdleActionIntervalBox.Text.Trim(), [ref]$intervalMinutes) -or
+                $intervalMinutes -lt 1 -or $intervalMinutes -gt 120) {
+                throw "「随机动作间隔」需要填写 1–120 的整数分钟。"
+            }
             $script:AiConfig = [pscustomobject][ordered]@{
                 provider = "自定义 API"
                 apiUrl = $ui.UrlBox.Text.Trim()
@@ -3686,8 +3760,11 @@ function Show-AiSettingsDialog {
             Save-AiConfig
             $script:AutoWalkEnabled = [bool]$ui.AutoWalkCheck.Tag.Checked
             $script:IdleSpeechEnabled = [bool]$ui.IdleSpeechCheck.Tag.Checked
+            $script:IdleActionRandomEnabled = [bool]$ui.IdleActionRandomCheck.Tag.Checked
+            $script:IdleActionIntervalMinutes = $intervalMinutes
             $autoWalkItem.Checked = $script:AutoWalkEnabled
             $idleSpeechItem.Checked = $script:IdleSpeechEnabled
+            $idleActionItem.Checked = $script:IdleActionRandomEnabled
             $script:MorningReminderEnabled = [bool]$ui.MorningCheck.Tag.Checked
             $script:NightReminderEnabled = [bool]$ui.NightCheck.Tag.Checked
             $morningTime = $ui.MorningTimeBox.Text.Trim()
@@ -3718,6 +3795,7 @@ function Show-AiSettingsDialog {
             $savedName = [string]$script:PetProfile["name"]
             if (-not [string]::IsNullOrWhiteSpace($savedName)) { $script:PetName = $savedName }
             Save-Settings
+            Schedule-NextIdleAction
             $ui.Dialog.Close()
         }
         catch {
@@ -7912,16 +7990,34 @@ function Get-ActionCycleMilliseconds {
     return [Math]::Max(1200, [int]$action.FrameCount * [int]$action.FrameIntervalMs)
 }
 
+function Write-ActionTrace {
+    param([string]$Message)
+    if ([string]::IsNullOrWhiteSpace($script:ActionTracePath)) { return }
+    try {
+        Add-Content -LiteralPath $script:ActionTracePath -Value ("[{0}] {1}" -f (Get-Date -Format "HH:mm:ss.fff"), $Message) -Encoding UTF8
+    }
+    catch { }
+}
+
+function Get-IdleActionStateText {
+    param([bool]$Enabled, [int]$Minutes)
+    if (-not $Enabled) {
+        return "关闭 · 只保持当前基础动作，不自动切换"
+    }
+    return "开启 · 每 $Minutes 分钟随机播放一个动作，结束后回到当前基础动作"
+}
+
+# 自动随机动作由独立的开关 + 间隔（分钟）驱动，与基础动作是哪一个无关：
+# 即使把“微笑”等动作设为常驻基础动作，到点也会临时随机播放一个动作，再回到该基础动作。
 function Schedule-NextIdleAction {
-    $node = Get-PetProfileNode "actions.idleRandomEnabled"
-    $enabled = if ($null -eq $node) { $true } else { [bool]$node }
-    if (-not $enabled -or $script:BaseActionId -ne "idle") {
+    if (-not $script:IdleActionRandomEnabled) {
         $script:NextIdleActionAt = [DateTime]::MaxValue
+        Write-ActionTrace "SCHEDULE disabled"
         return
     }
-    $minSeconds = [Math]::Max(5, (Get-PetInt "actions.idleRandomMinSeconds" 22))
-    $maxSeconds = [Math]::Max($minSeconds, (Get-PetInt "actions.idleRandomMaxSeconds" 48))
-    $script:NextIdleActionAt = [DateTime]::UtcNow.AddSeconds($minSeconds + ($script:Random.NextDouble() * ($maxSeconds - $minSeconds)))
+    $minutes = [Math]::Max(1, [Math]::Min(120, [int]$script:IdleActionIntervalMinutes))
+    $script:NextIdleActionAt = [DateTime]::UtcNow.AddMinutes($minutes)
+    Write-ActionTrace ("SCHEDULE next={0:HH:mm:ss} enabled={1} minutes={2}" -f $script:NextIdleActionAt.ToLocalTime(), $script:IdleActionRandomEnabled, $minutes)
 }
 
 function Get-RandomIdleAction {
@@ -7950,7 +8046,8 @@ function Restore-BaseAction {
     $base = if ($script:ActionCatalogIndex.ContainsKey($script:BaseActionId)) { $script:BaseActionId } else { "idle" }
     Show-ActionFrames -Id $base | Out-Null
     $script:LastActionFinishedAt = [DateTime]::UtcNow
-    if ($base -eq "idle") { Schedule-NextIdleAction }
+    Write-ActionTrace "RESTORE base=$base"
+    Schedule-NextIdleAction
 }
 
 function Set-ActionBase {
@@ -7967,7 +8064,8 @@ function Set-ActionBase {
     $script:ActionStartSource = "base"
     $script:LastActionFinishedAt = [DateTime]::MinValue
     Show-ActionFrames -Id $resolved | Out-Null
-    if ($resolved -eq "idle") { Schedule-NextIdleAction } else { $script:NextIdleActionAt = [DateTime]::MaxValue }
+    Write-ActionTrace "BASE id=$resolved"
+    Schedule-NextIdleAction
     Save-Settings
     return $true
 }
@@ -7986,6 +8084,7 @@ function Play-TemporaryAction {
     $script:ActionEndsAt = [DateTime]::UtcNow.AddMilliseconds((Get-ActionCycleMilliseconds -Id $resolved))
     $script:LastActionStartedAt = [DateTime]::UtcNow
     if ($Source -eq "random") { $script:LastIdleRandomActionId = $resolved }
+    Write-ActionTrace ("PLAY id={0} source={1} base={2} ends={3:HH:mm:ss.fff}" -f $resolved, $Source, $script:BaseActionId, $script:ActionEndsAt.ToLocalTime())
     return $true
 }
 
@@ -8034,7 +8133,7 @@ function Update-IdleActionTimer {
         if ($now -ge $script:ActionEndsAt) { Restore-BaseAction }
         return
     }
-    if ($script:BaseActionId -ne "idle") { return }
+    if (-not $script:IdleActionRandomEnabled) { return }
     if ($script:ChatBusy -or $script:DialogOpen -or $script:IsWalking -or $script:QuickInputVisible -or $script:Dragging -or
         ($null -ne $script:ChatForm -and $script:ChatForm.Visible) -or
         ($null -ne $script:SpeechBubbleForm -and $script:SpeechBubbleForm.Visible)) {
@@ -8111,6 +8210,13 @@ function Start-Walking {
         return
     }
 
+    # 散步的走路帧会接管画面：先结束尚未播完的临时动作并重新排期，避免走路途中被“回退基础动作”打断。
+    $script:IsTemporaryAction = $false
+    $script:ActionHoldUntilSpeech = $false
+    $script:ActionEndsAt = [DateTime]::MaxValue
+    $script:ActionStartSource = ""
+    Schedule-NextIdleAction
+    Write-ActionTrace "WALK_START"
     Hide-QuickInput
     Hide-SpeechBubble
     $script:IsWalking = $true
@@ -8510,6 +8616,13 @@ $idleSpeechItem = New-MenuItem -Text "空闲时主动说话" -Checkable $true -C
     Save-Settings
     Show-TransientSpeechBubble -Text $(if ($script:IdleSpeechEnabled) { "主动说话已开启，我会偶尔和你搭话" } else { "主动说话已关闭，我只在你找我的时候说话" })
 }
+$idleActionItem = New-MenuItem -Text "空闲时随机播放动作" -Checkable $true -Checked $true -OnClick {
+    $script:IdleActionRandomEnabled = $idleActionItem.Checked
+    Note-Interaction
+    Schedule-NextIdleAction
+    Save-Settings
+    Show-TransientSpeechBubble -Text $(if ($script:IdleActionRandomEnabled) { "随机动作已开启，每 $($script:IdleActionIntervalMinutes) 分钟随机播放一个动作" } else { "随机动作已关闭，只保持当前基础动作" })
+}
 $actionMenuItem = New-MenuItem -Text "动作" -OnClick $null
 $actionMenuItem.DropDownItems.Add([System.Windows.Forms.ToolStripMenuItem]::new("加载中…")) | Out-Null
 $smallerItem = New-MenuItem -Text "缩小" -OnClick { Set-PetSize ($script:Form.Width - 7) }
@@ -8538,6 +8651,7 @@ $contextMenu.Renderer = [System.Windows.Forms.ToolStripProfessionalRenderer]::ne
 $contextMenu.Items.Add($walkItem) | Out-Null
 $contextMenu.Items.Add($autoWalkItem) | Out-Null
 $contextMenu.Items.Add($idleSpeechItem) | Out-Null
+$contextMenu.Items.Add($idleActionItem) | Out-Null
 $contextMenu.Items.Add($actionMenuItem) | Out-Null
 $contextMenu.Items.Add([System.Windows.Forms.ToolStripSeparator]::new()) | Out-Null
 $contextMenu.Items.Add($chatItem) | Out-Null
@@ -8565,6 +8679,7 @@ $contextMenu.Add_Opening({
     $walkItem.Text = if ($script:IsWalking) { "停下散步" } else { "立即散步" }
     $autoWalkItem.Checked = $script:AutoWalkEnabled
     $idleSpeechItem.Checked = $script:IdleSpeechEnabled
+    $idleActionItem.Checked = $script:IdleActionRandomEnabled
     $topmostItem.Checked = $script:Form.TopMost
     $voiceToggleItem.Checked = $script:VoiceEnabled
     Update-UpdateMenuLabel
@@ -8598,6 +8713,8 @@ $script:MovementTimer.Add_Tick({
 })
 
 $script:AutoWalkTimer.Add_Tick({
+    # 随机动作/AI 动作播放期间不自动散步或插入主动说话，避免走路帧抢走动画。
+    if ($script:IsTemporaryAction) { return }
     if ($script:ChatBusy -or $script:DialogOpen -or $script:IsWalking -or [DateTime]::UtcNow -lt $script:NextAutoWalkAt) {
         if (($script:ChatBusy -or $script:DialogOpen -or $script:IsWalking) -and [DateTime]::UtcNow -ge $script:NextAutoWalkAt) {
             Schedule-NextAutoWalk
@@ -9619,8 +9736,9 @@ if ($SettingsSmokeTest) {
             Save-ControlScreenshot `
                 -Control $script:ActiveSettingsDialog `
                 -Path (Get-CaptureVariantPath -BasePath $CapturePath -Suffix "settings")
-            # 最小尺寸 1120x840：验证输入列宽收缩后不再溢出卡片右缘（贴边裁切修复）
-            $script:ActiveSettingsDialog.ClientSize = [System.Drawing.Size]::new(1120, 840)
+            # 最小尺寸 1120x920：验证输入列宽收缩后不再溢出卡片右缘（贴边裁切修复），
+            # 同时给底部新增的随机动作设置留足高度。
+            $script:ActiveSettingsDialog.ClientSize = [System.Drawing.Size]::new(1120, 920)
             [System.Windows.Forms.Application]::DoEvents()
             Start-Sleep -Milliseconds 200
             [System.Windows.Forms.Application]::DoEvents()
@@ -9869,6 +9987,29 @@ if ($ActionSmokeTest) {
         Update-IdleActionTimer
         & $check "随机动作结束回到待机" ($script:CurrentActionId -eq "idle" -and -not $script:IsTemporaryAction)
 
+        # 用户反馈回归：以前随机动作只在基础动作=idle 时才排期，选了“微微一笑”后会被静默关闭。
+        Set-ActionBase -Id "smile" | Out-Null
+        & $check "基础动作可设为微笑" ($script:BaseActionId -eq "smile" -and $script:CurrentActionId -eq "smile")
+        $script:IdleActionRandomEnabled = $true
+        $script:IdleActionIntervalMinutes = 3
+        Schedule-NextIdleAction
+        $remainingSeconds = ($script:NextIdleActionAt - [DateTime]::UtcNow).TotalSeconds
+        & $check "默认随机动作间隔为 3 分钟" ($remainingSeconds -gt 175 -and $remainingSeconds -le 181) "remaining=$remainingSeconds"
+        $script:NextIdleActionAt = [DateTime]::UtcNow.AddMilliseconds(-1)
+        Update-IdleActionTimer
+        & $check "基础动作为微笑时到点也自动随机播放" ($script:IsTemporaryAction -and $script:CurrentActionId -ne "smile" -and $script:ActionStartSource -eq "random") "current=$($script:CurrentActionId) source=$($script:ActionStartSource)"
+        $script:ActionEndsAt = [DateTime]::UtcNow.AddMilliseconds(-1)
+        Update-IdleActionTimer
+        & $check "随机动作结束回到微笑" ($script:CurrentActionId -eq "smile" -and -not $script:IsTemporaryAction -and $script:ActionStartSource -eq "") "current=$($script:CurrentActionId)"
+
+        $script:IdleActionRandomEnabled = $false
+        Schedule-NextIdleAction
+        & $check "关闭随机动作后取消排期" ($script:NextIdleActionAt -eq [DateTime]::MaxValue)
+        $script:NextIdleActionAt = [DateTime]::UtcNow.AddMilliseconds(-1)
+        Update-IdleActionTimer
+        & $check "关闭随机动作后到点也不播放" (-not $script:IsTemporaryAction -and $script:CurrentActionId -eq "smile") "current=$($script:CurrentActionId)"
+        $script:IdleActionRandomEnabled = $true
+
         # 气泡与动作协调：完成一条带 shy 动作的聊天回复，气泡必须先可见且出现动作；
         # 动作标记不能泄漏进气泡文本，且语音关闭时仍会触发。
         $script:BaseActionId = "idle"
@@ -9897,6 +10038,33 @@ if ($ActionSmokeTest) {
         $script:ActionEndsAt = [DateTime]::UtcNow.AddMilliseconds(-1)
         Update-IdleActionTimer
         & $check "AI 动作结束回到 idle" ($script:CurrentActionId -eq "idle" -and -not $script:IsTemporaryAction) "current=$($script:CurrentActionId)"
+
+        # 设置窗真实控件：开关/间隔 -> 保存 -> 写入 settings.json -> 关闭后到点不播放。
+        $script:IdleActionRandomEnabled = $true
+        $script:IdleActionIntervalMinutes = 3
+        Show-AiSettingsDialog
+        [System.Windows.Forms.Application]::DoEvents()
+        $ui = $script:SettingsUi
+        & $check "设置窗已打开" ($null -ne $ui)
+        & $check "设置窗显示随机动作开关" ($null -ne $ui.IdleActionRandomCheck)
+        & $check "设置窗显示当前 3 分钟间隔" ([string]$ui.IdleActionIntervalBox.Text -eq "3") "text=$($ui.IdleActionIntervalBox.Text)"
+        & $check "随机动作状态文字说明会回到当前基础动作" ($ui.IdleActionStateLabel.Text -match '开启' -and $ui.IdleActionStateLabel.Text -match '当前基础动作') "text=$($ui.IdleActionStateLabel.Text)"
+        $toggleOnClick = $ui.IdleActionRandomCheck.GetType().GetMethod("OnClick", [System.Reflection.BindingFlags]::Instance -bor [System.Reflection.BindingFlags]::NonPublic)
+        $toggleOnClick.Invoke($ui.IdleActionRandomCheck, @([EventArgs]::Empty))
+        [System.Windows.Forms.Application]::DoEvents()
+        & $check "点击开关后状态文字变为关闭" ($ui.IdleActionStateLabel.Text -match '关闭') "text=$($ui.IdleActionStateLabel.Text)"
+        $ui.IdleActionIntervalBox.Text = "7"
+        [System.Windows.Forms.Application]::DoEvents()
+        $saveOnClick = $ui.SaveButton.GetType().GetMethod("OnClick", [System.Reflection.BindingFlags]::Instance -bor [System.Reflection.BindingFlags]::NonPublic)
+        $saveOnClick.Invoke($ui.SaveButton, @([EventArgs]::Empty))
+        [System.Windows.Forms.Application]::DoEvents()
+        & $check "点击保存后设置窗关闭" ($null -eq $script:SettingsUi -and -not $script:DialogOpen)
+        & $check "设置窗保存随机动作开关与间隔" (-not $script:IdleActionRandomEnabled -and $script:IdleActionIntervalMinutes -eq 7) "enabled=$($script:IdleActionRandomEnabled) minutes=$($script:IdleActionIntervalMinutes)"
+        $savedSettings = Get-Content -Raw -LiteralPath $script:SettingsPath | ConvertFrom-Json
+        & $check "随机动作设置已持久化到 settings.json" ($savedSettings.idleActionRandomEnabled -eq $false -and [int]$savedSettings.idleActionIntervalMinutes -eq 7) "enabled=$($savedSettings.idleActionRandomEnabled) minutes=$($savedSettings.idleActionIntervalMinutes)"
+        $script:NextIdleActionAt = [DateTime]::UtcNow.AddMilliseconds(-1)
+        Update-IdleActionTimer
+        & $check "设置窗关闭随机动作后到点不会播放" (-not $script:IsTemporaryAction -and $script:CurrentActionId -eq "idle") "current=$($script:CurrentActionId)"
 
         $script:AllowClose = $true
         $script:Form.Close()

@@ -2,13 +2,13 @@
 
 独立 Windows 桌面宠物：本地离线语音 + AI 对话 + 17 套动作 + 安装包 + GitHub Releases 自动更新。
 
-**快速使用：** 双击 `dist\DieqiPet-Setup-2.0.2.exe` 安装，之后双击桌面「蝶祈桌宠」。完整操作见 [使用说明.md](使用说明.md)。
+**快速使用：** 双击 `dist\DieqiPet-Setup-2.0.3.exe` 安装，之后双击桌面「蝶祈桌宠」。完整操作见 [使用说明.md](使用说明.md)。
 
 ## 功能
 
 - 桌面常驻：透明无边框窗口、拖动记忆、滚轮缩放、置顶、托盘菜单、散步。
 - 动作：待机/idle、working、making、waking、celebrate、laugh、smile、sad、dizzy、shy、scared、sing、funell、pray、crystal、sit-hug-knees、sleep-pillow（共 17 套帧；散步复用 idle）。
-- 双击切换动作、右键「动作」菜单、待机随机动作、AI 按回复内容智能选动作（见下）。
+- 双击切换动作、右键「动作」菜单、**可开关的空闲随机动作（默认每 3 分钟）**、AI 按回复内容智能选动作（见下）。
 - AI 对话（DeepSeek / OpenAI 兼容接口，流式由本机 Python helper 同步请求，默认 60s 超时）；日语假名原文 + 括号中文译文；本地 Piper 日语语音。
 - 待办、提醒、专注倒计时、早晚提醒、空闲语音。
 - 安装/卸载、自动更新（GitHub Releases + SHA-256 校验 + 静默升级重启）。
@@ -81,6 +81,16 @@ Remove-Item Env:DIEQI_CHAT_SMOKE_PROMPT, Env:DIEQI_CHAT_SMOKE_EXPECT_ACTION
 4. 动作请求存入 `ChatApiContext.ActionId`，随 `Speak-Text -ActionId` 传递；**直到 `Start-SpeechReveal` 已经把气泡显示出来并开始逐字显示回复时**才调用 `Invoke-PendingSpeechAction` → `Play-TemporaryAction -Source ai`，保证气泡先出现再做动作。
 5. AI 动作在语音/文字播放结束（或至少一个完整动作周期）后回到当前基础动作；基础动作默认 `idle`。双击/动作菜单切换的是基础动作并保存到 settings。
 
+### 空闲随机动作（开关 + 间隔）
+
+- 设置位置：右键 →「AI 接口设置」→ 窗口底部「空闲时随机播放动作」；右键菜单也有同名开关，可直接开关。
+- 默认**开启，每 3 分钟**随机播放一个动作；间隔可在 1–120 分钟之间调整，保存后从当前时刻重新计时。
+- 与基础动作解耦：即使常驻基础动作是「微微一笑」等非 `idle` 动作，到点也会临时随机播放一个动作，播放完回到该基础动作。以前要求基础动作必须是 `idle`，导致选了其他基础动作后随机动作被静默关闭，这是本次修复的核心问题。
+- 聊天/气泡显示、拖拽、主动散步、快捷输入或任何应用内窗口打开时不会打断；到点后若正忙则先等待，空闲后立即播放。
+- 关闭开关或重启前保持关闭时不会自动播放；关闭只影响随机动作，AI 回复动作与双击/菜单换动作不受影响。
+- 配置持久化在 `%LOCALAPPDATA%\DieqiDesktopPet\settings.json` 的 `idleActionRandomEnabled`、`idleActionIntervalMinutes`（旧版 `pet-profile.json` 里的 22–48 秒字段已废弃，不再读取）。
+- 维护排查：启动前设置环境变量 `DIEQI_ACTION_TRACE=<日志文件路径>`，会把 `SCHEDULE` / `PLAY` / `RESTORE` 写入该文件（默认不设置时不产生日志）；实测记录见 `验收资料\蝶祈-v2.0.3-自动随机动作实测.log`。
+
 ### 添加新动作（无需改代码/提示词/模型）
 
 1. 准备 RGBA 透明 PNG 序列，推荐 320×320、底部对齐；放到 `app\assets\frames\<new-id>\frame_000.png ...`。也可以把导出的 WebP/GIF 交给 `scripts\import-action.py` 转换并对齐。
@@ -151,7 +161,7 @@ Remove-Item Env:DIEQI_CHAT_SMOKE_PROMPT, Env:DIEQI_CHAT_SMOKE_EXPECT_ACTION
 
 - 仅支持 Windows 10/11 x64；安装包使用按用户安装，未做代码签名（首次运行可能有 SmartScreen 提示）。
 - 语音为本地 Piper 离线模型：蝶祈日语模型只接受假名，输出汉字会被清理；当前语速偏慢属于模型特性。
-- 双击切换基础动作后，待机随机动作仅在基础动作为 `idle` 时触发；想恢复随机请双击回到「待机」或菜单选择「待机」。
+- 空闲随机动作只在宠物“没在忙”时播放：聊天气泡、聊天/设置等窗口、快捷输入、拖动、散步期间会顺延；若关闭开关则只保持当前基础动作。
 - 内置测试需 PowerShell 7 验证通过（PS 5.1 在 DSH 构建沙箱中无法执行 `Add-Type`，尚未在本机沙箱外完成全套实测；桌面用户通常自带 PowerShell 7，启动器会优先使用 `pwsh.exe`，否则回退系统 PowerShell 5.1）。
 - 单实例限制仅针对同一 Windows 用户会话。
 - 旧版原生 v2 的“单击戳一戳”未迁移；当前提供双击切换、待机随机与 AI 动作。

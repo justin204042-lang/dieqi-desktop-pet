@@ -79,9 +79,7 @@
     "windowDefaultWidth": 180,
     "windowDefaultHeight": 180,
     "windowMinWidth": 120,
-    "windowMaxWidth": 300,
-    "idleActionMinSeconds": 22,
-    "idleActionMaxSeconds": 48
+    "windowMaxWidth": 300
   },
   "update": {
     "repository": "justin204042-lang/dieqi-desktop-pet",
@@ -90,11 +88,8 @@
     "autoDownload": true
   },
   "actions": {
-    "metadataFile": "assets\\actions.json",
-    "idleRandomEnabled": true,
-    "idleRandomMinSeconds": 22,
-    "idleRandomMaxSeconds": 48
+    "metadataFile": "assets\\actions.json"
   },
-  "version": "2.0.2",
-  "versionLabel": "v2.0.2"
+  "version": "2.0.3",
+  "versionLabel": "v2.0.3"
 }
