@@ -89,7 +89,7 @@ Remove-Item Env:DIEQI_CHAT_SMOKE_PROMPT, Env:DIEQI_CHAT_SMOKE_EXPECT_ACTION
 - 聊天/气泡显示、拖拽、主动散步、快捷输入或任何应用内窗口打开时不会打断；到点后若正忙则先等待，空闲后立即播放。
 - 关闭开关或重启前保持关闭时不会自动播放；关闭只影响随机动作，AI 回复动作与双击/菜单换动作不受影响。
 - 配置持久化在 `%LOCALAPPDATA%\DieqiDesktopPet\settings.json` 的 `idleActionRandomEnabled`、`idleActionIntervalMinutes`（旧版 `pet-profile.json` 里的 22–48 秒字段已废弃，不再读取）。
-- 维护排查：启动前设置环境变量 `DIEQI_ACTION_TRACE=<日志文件路径>`，会把 `SCHEDULE` / `PLAY` / `RESTORE` 写入该文件（默认不设置时不产生日志）；实测记录见 `验收资料\蝶祈-v2.0.3-自动随机动作实测.log`。
+- 维护排查：启动前设置环境变量 `DIEQI_ACTION_TRACE=<日志文件路径>`，会把 `SCHEDULE` / `PLAY` / `RESTORE` 写入该文件（默认不设置时不产生日志）；实测记录见 `..\验收资料\蝶祈-v2.0.3-自动随机动作实测.log`。
 
 ### 添加新动作（无需改代码/提示词/模型）
 
