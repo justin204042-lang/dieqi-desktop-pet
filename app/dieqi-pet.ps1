@@ -967,8 +967,8 @@ function Get-DefaultPetProfile {
 {
   "name": "蝶祈",
   "appTitle": "蝶祈桌宠",
-  "version": "2.2.0",
-  "versionLabel": "v2.2.0",
+  "version": "2.2.1",
+  "versionLabel": "v2.2.1",
   "dataDirectory": "DieqiDesktopPet",
   "tempFilePrefix": "dieqi",
   "voicePort": 9881,
@@ -1424,6 +1424,13 @@ $script:ActionStartSource = ""
 $script:IdleActionTimer = $null
 $script:NextIdleActionAt = [DateTime]::MaxValue
 $script:LastIdleRandomActionId = ""
+$script:AppStartedAtUtc = [DateTime]::UtcNow
+try {
+    # 尽量用操作系统记录的进程启动时刻作为“启动后 3 分钟”的基准，而不是脚本解析完成时刻。
+    $script:AppStartedAtUtc = (Get-Process -Id $PID -ErrorAction Stop).StartTime.ToUniversalTime()
+}
+catch { }
+$script:LastIdleBlockedTraceAt = [DateTime]::MinValue
 $script:LastReplyActionId = ""
 $script:LastActionFinishedAt = [DateTime]::MinValue
 # 可选诊断：设置环境变量 DIEQI_ACTION_TRACE=<文件路径> 后记录动作排期/播放/回退，便于排查
@@ -5500,6 +5507,35 @@ function Remove-ContextSpeechTempFiles {
     }
 }
 
+function Clear-StaleTempArtifacts {
+    # 正常路径会在请求结束后删除临时请求/结果；只有进程被强杀或崩溃时才会遗留。
+    # 启动时清理 15 分钟前的旧遗留（请求文件可能带 apiKey，OCR 截图仅短暂存在）。
+    # 15 分钟阈值确保不会碰到另一个正在运行的桌宠实例的在途请求。
+    try {
+        $prefix = [regex]::Escape([string]$script:TempFilePrefix)
+        $patterns = @(
+            "$prefix-chat-*.json",
+            "$prefix-context-*.json",
+            "$prefix-memory-*.json",
+            "$prefix-assistant-plan-*.json",
+            "$prefix-screen-*.json",
+            "$prefix-screen-*.png",
+            "dieqi-screen-*.png"
+        )
+        $cutoff = (Get-Date).AddMinutes(-15)
+        foreach ($pattern in $patterns) {
+            foreach ($file in @(Get-ChildItem -LiteralPath $env:TEMP -Filter $pattern -File -ErrorAction SilentlyContinue)) {
+                if ($file.LastWriteTime -lt $cutoff) {
+                    try { Remove-Item -LiteralPath $file.FullName -Force -ErrorAction SilentlyContinue } catch { }
+                }
+            }
+        }
+    }
+    catch {
+        # 清理旧临时文件失败不影响启动。
+    }
+}
+
 function Poll-ContextSpeechJob {
     $job = $script:ContextSpeechJob
     if ($null -eq $job) {
@@ -8324,6 +8360,11 @@ function Send-ChatText {
     if ([string]::IsNullOrWhiteSpace($Text)) {
         return
     }
+    if ($Source -eq "quick") {
+        # 从快捷输入条发出后收起它并清掉 pinned；否则如果鼠标没离开输入框，
+        # QuickInputVisible 会一直为真，空闲主动说话会一直被误判为“用户正在输入”。
+        Hide-QuickInput
+    }
 
     # 语音指令：倒计时/提醒直接本地执行，无需 AI、无需右键菜单。
     $command = Resolve-PetCommand -Text $Text
@@ -8427,7 +8468,10 @@ function Send-ChatText {
 }
 
 function Send-IdleSpeech {
-    if ($script:ChatBusy -or -not $script:IdleSpeechEnabled) {
+    if ($script:ChatBusy -or -not $script:IdleSpeechEnabled -or
+        $null -ne $script:ScreenAwarenessOcrJob -or $null -ne $script:ScreenAwarenessGateJob -or
+        $null -ne $script:ContextSpeechJob -or
+        ($null -ne $script:ContextSpeechQueue -and $script:ContextSpeechQueue.Count -gt 0)) {
         Schedule-NextAutoWalk
         return $false
     }
@@ -8435,9 +8479,21 @@ function Send-IdleSpeech {
     # 空闲主动搭话：由 AI 按当前时间与最近对话临时生成，不再使用预置语音库。
     if (-not (Test-ContextSpeechPending -Kind "idle")) {
         Request-ContextSpeech -Kind "idle" -Data @{} | Out-Null
+        # 空闲搭话也进入“刚主动说过话”的共享冷却；识屏检查随后会按冷却先安静下来，
+        # 不会因为识屏定时器刚好到点就紧接着再来一句。
+        $script:ScreenAwarenessLastSpokenAt = Get-Date
     }
     Schedule-NextAutoWalk
     return $true
+}
+
+function Test-AutoWalkBlockedByOtherSpeech {
+    # 识屏 OCR/门控或任何正在生成/排队的情境发言（含识屏话题）优先；空闲搭话/散步
+    # 等它结束再决定，避免同一时刻两句主动台词撞车或把刚发现的话题挤掉。
+    if ($null -ne $script:ScreenAwarenessOcrJob -or $null -ne $script:ScreenAwarenessGateJob) { return $true }
+    if ($null -ne $script:ContextSpeechJob) { return $true }
+    if ($null -ne $script:ContextSpeechQueue -and $script:ContextSpeechQueue.Count -gt 0) { return $true }
+    return $false
 }
 
 function Open-ChatWindow {
@@ -8809,14 +8865,24 @@ function Get-IdleActionStateText {
 # 自动随机动作由独立的开关 + 间隔（分钟）驱动，与基础动作是哪一个无关：
 # 即使把“微笑”等动作设为常驻基础动作，到点也会临时随机播放一个动作，再回到该基础动作。
 function Schedule-NextIdleAction {
+    param([switch]$FromLaunch)
     if (-not $script:IdleActionRandomEnabled) {
         $script:NextIdleActionAt = [DateTime]::MaxValue
         Write-ActionTrace "SCHEDULE disabled"
         return
     }
     $minutes = [Math]::Max(1, [Math]::Min(120, [int]$script:IdleActionIntervalMinutes))
-    $script:NextIdleActionAt = [DateTime]::UtcNow.AddMinutes($minutes)
-    Write-ActionTrace ("SCHEDULE next={0:HH:mm:ss} enabled={1} minutes={2}" -f $script:NextIdleActionAt.ToLocalTime(), $script:IdleActionRandomEnabled, $minutes)
+    $now = [DateTime]::UtcNow
+    $next = $now.AddMinutes($minutes)
+    if ($FromLaunch) {
+        # 首次排期以进程启动时刻为基准：避免脚本/窗体和语音初始化耗掉几秒，导致
+        # “每 3 分钟”实际变成 3 分 03 秒才到期。若初始化本身已超过一个周期，则立即到期。
+        $launchNext = $script:AppStartedAtUtc.AddMinutes($minutes)
+        if ($launchNext -lt $next) { $next = $launchNext }
+        if ($next -lt $now) { $next = $now }
+    }
+    $script:NextIdleActionAt = $next
+    Write-ActionTrace ("SCHEDULE next={0:HH:mm:ss.fff} enabled={1} minutes={2} fromLaunch={3}" -f $script:NextIdleActionAt.ToLocalTime(), $script:IdleActionRandomEnabled, $minutes, $FromLaunch.IsPresent)
 }
 
 function Get-RandomIdleAction {
@@ -8856,6 +8922,7 @@ function Set-ActionBase {
     $action = $script:ActionCatalogIndex[$resolved]
     if ($null -eq $action -or -not $action.Interactive) { return $false }
     if ($script:IsWalking) { Stop-Walking }
+    $wasTemporary = [bool]$script:IsTemporaryAction
     $script:BaseActionId = $resolved
     $script:IsTemporaryAction = $false
     $script:ActionHoldUntilSpeech = $false
@@ -8864,7 +8931,9 @@ function Set-ActionBase {
     $script:LastActionFinishedAt = [DateTime]::MinValue
     Show-ActionFrames -Id $resolved | Out-Null
     Write-ActionTrace "BASE id=$resolved"
-    Schedule-NextIdleAction
+    # 单纯切换常驻基础动作不应把已经排好的随机动作倒计时清零；只有打断了正在播放的
+    # 临时动作（随机或 AI 动作）时，才从此刻重新排下一轮。
+    if ($wasTemporary) { Schedule-NextIdleAction }
     Save-Settings
     return $true
 }
@@ -8933,12 +9002,23 @@ function Update-IdleActionTimer {
         return
     }
     if (-not $script:IdleActionRandomEnabled) { return }
-    if ($script:ChatBusy -or $script:DialogOpen -or $script:IsWalking -or $script:QuickInputVisible -or $script:Dragging -or
-        ($null -ne $script:ChatForm -and $script:ChatForm.Visible) -or
-        ($null -ne $script:SpeechBubbleForm -and $script:SpeechBubbleForm.Visible)) {
+    if ($now -lt $script:NextIdleActionAt) { return }
+    # 只有真正挡住交互的状态才推迟随机动作。悬停出现的快捷输入框是无焦点的非模态浮层，
+    # 用户鼠标停在桌宠上等待时它可能一直可见；以前把它当作忙碌会让随机动作被无限期静默跳过。
+    $blockedReasons = @()
+    if ($script:ChatBusy) { $blockedReasons += "chat_busy" }
+    if ($script:DialogOpen) { $blockedReasons += "dialog" }
+    if ($script:IsWalking) { $blockedReasons += "walking" }
+    if ($script:Dragging) { $blockedReasons += "dragging" }
+    if ($null -ne $script:ChatForm -and $script:ChatForm.Visible) { $blockedReasons += "chat_window" }
+    if ($null -ne $script:SpeechBubbleForm -and $script:SpeechBubbleForm.Visible) { $blockedReasons += "speech_bubble" }
+    if ($blockedReasons.Count -gt 0) {
+        if (($now - $script:LastIdleBlockedTraceAt).TotalSeconds -ge 10) {
+            $script:LastIdleBlockedTraceAt = $now
+            Write-ActionTrace ("DUE_BLOCKED reasons={0} quickInput={1} next={2:HH:mm:ss.fff}" -f ($blockedReasons -join ","), $script:QuickInputVisible, $script:NextIdleActionAt.ToLocalTime())
+        }
         return
     }
-    if ($now -lt $script:NextIdleActionAt) { return }
     $picked = Get-RandomIdleAction
     if ($null -eq $picked) { Schedule-NextIdleAction; return }
     if (-not (Play-TemporaryAction -Id $picked.Id -Source "random")) {
@@ -9522,6 +9602,10 @@ $script:MovementTimer.Add_Tick({
 $script:AutoWalkTimer.Add_Tick({
     # 随机动作/AI 动作播放期间不自动散步或插入主动说话，避免走路帧抢走动画。
     if ($script:IsTemporaryAction) { return }
+    # 识屏 OCR/门控或任何情境发言正在处理中时，空闲说话/散步先让路，不抢队列、
+    # 不冲掉识屏刚发现的话题。此时不重排下一轮：若随后真的出现了气泡，下面的气泡
+    # 分支会把空闲轮次正常推到 25–35 分钟后；若识屏没开口，空闲到点仍可立即说话。
+    if (Test-AutoWalkBlockedByOtherSpeech) { return }
     if ($script:ChatBusy -or $script:DialogOpen -or $script:IsWalking -or [DateTime]::UtcNow -lt $script:NextAutoWalkAt) {
         if (($script:ChatBusy -or $script:DialogOpen -or $script:IsWalking) -and [DateTime]::UtcNow -ge $script:NextAutoWalkAt) {
             Schedule-NextAutoWalk
@@ -9532,10 +9616,23 @@ $script:AutoWalkTimer.Add_Tick({
         Schedule-NextAutoWalk
         return
     }
-    if ($script:QuickInputVisible -or ($null -ne $script:SpeechBubbleForm -and $script:SpeechBubbleForm.Visible)) {
-        Schedule-NextAutoWalk
+    if ($null -ne $script:SpeechBubbleForm -and $script:SpeechBubbleForm.Visible) {
+        if ([string]$script:ActiveBubbleKind -in @("idle", "screen_interest", "opening")) {
+            # 主动发言（空闲/识屏/开场）刚出现：把这一轮空闲让给 ta，25–35 分钟后再来，
+            # 避免识屏刚说完、空闲对话马上又接一句。
+            Schedule-NextAutoWalk
+        }
+        else {
+            # 普通提示/回复气泡只是暂时遮挡：短等一会儿，气泡消失后就补上空闲搭话，
+            # 不再因为一次 8 秒提示把整轮推迟 25–35 分钟。
+            $shortDelay = [DateTime]::UtcNow.AddSeconds(15)
+            if ($script:NextAutoWalkAt -lt $shortDelay) { $script:NextAutoWalkAt = $shortDelay }
+        }
         return
     }
+    # 鼠标悬停在桌宠/快捷输入上只是暂时交互，不应直接消耗掉这一轮空闲搭话；
+    # 到点后先等它消失，移开鼠标就接着说。
+    if ($script:QuickInputVisible) { return }
     if (-not $script:AutoWalkEnabled -and -not $script:IdleSpeechEnabled) {
         return
     }
@@ -9636,6 +9733,7 @@ $script:Form.Add_MouseWheel({
 })
 
 $script:Form.Add_Shown({
+    Clear-StaleTempArtifacts
     Clear-GeneratedSpeechCache
     $script:AiConfig = Load-AiConfig
     Load-ChatHistory
@@ -9664,7 +9762,7 @@ $script:Form.Add_Shown({
             $script:IdleActionTimer.Interval = 1000
             $script:IdleActionTimer.Add_Tick({ Update-IdleActionTimer })
             $script:IdleActionTimer.Start()
-            Schedule-NextIdleAction
+            Schedule-NextIdleAction -FromLaunch
         }
         catch {
             # 动作计时器失败不影响基础待机。
@@ -11155,6 +11253,12 @@ if ($ActionSmokeTest) {
         else { $script:ActionTestFailures++; Write-Host "FAIL: $Name $Detail" }
     }
     try {
+        # 动作冒烟测试自己控制开关/间隔/基础动作，先清掉隔离目录里可能残留的 settings.json，
+        # 避免上一次测试或运行器清理失败留下的状态让“随机动作/识屏默认值”断言随机失败。
+        # 测试模式未指定 -DataDirectory 时也只会写入自动分配的临时目录，不会碰正式设置。
+        if (-not [string]::IsNullOrWhiteSpace([string]$script:SettingsPath) -and (Test-Path -LiteralPath $script:SettingsPath)) {
+            Remove-Item -LiteralPath $script:SettingsPath -Force -ErrorAction SilentlyContinue
+        }
         $script:VoiceEnabled = $false
         $script:IdleSpeechEnabled = $false
         $script:AutoWalkEnabled = $false
@@ -11169,6 +11273,7 @@ if ($ActionSmokeTest) {
         [System.Windows.Forms.Application]::DoEvents()
 
         & $check "初始待机为 idle" ($script:CurrentActionId -eq "idle" -and -not $script:IsTemporaryAction) "current=$($script:CurrentActionId)"
+        & $check "随机动作使用真实每秒 Timer" ($null -ne $script:IdleActionTimer -and $script:IdleActionTimer.Enabled)
 
         # 验证双击事件已接线：通过反射触发 OnDoubleClick，应切到下一个动作。
         $before = $script:BaseActionId
@@ -11216,8 +11321,12 @@ if ($ActionSmokeTest) {
         & $check "随机动作结束回到待机" ($script:CurrentActionId -eq "idle" -and -not $script:IsTemporaryAction)
 
         # 用户反馈回归：以前随机动作只在基础动作=idle 时才排期，选了“微微一笑”后会被静默关闭。
+        $script:IdleActionRandomEnabled = $true
+        $script:NextIdleActionAt = [DateTime]::UtcNow.AddSeconds(97)
+        $dueBeforeBaseChange = $script:NextIdleActionAt
         Set-ActionBase -Id "smile" | Out-Null
         & $check "基础动作可设为微笑" ($script:BaseActionId -eq "smile" -and $script:CurrentActionId -eq "smile")
+        & $check "切换基础动作不重置随机动作排期" ($script:NextIdleActionAt -eq $dueBeforeBaseChange) "before=$($dueBeforeBaseChange.ToString('HH:mm:ss')) after=$($script:NextIdleActionAt.ToString('HH:mm:ss'))"
         $script:IdleActionRandomEnabled = $true
         $script:IdleActionIntervalMinutes = 3
         Schedule-NextIdleAction
@@ -11229,6 +11338,54 @@ if ($ActionSmokeTest) {
         $script:ActionEndsAt = [DateTime]::UtcNow.AddMilliseconds(-1)
         Update-IdleActionTimer
         & $check "随机动作结束回到微笑" ($script:CurrentActionId -eq "smile" -and -not $script:IsTemporaryAction -and $script:ActionStartSource -eq "") "current=$($script:CurrentActionId)"
+
+        # 用户反馈回归：鼠标停在桌宠上时会出现快捷输入框；它是非模态浮层，不应把随机动作
+        # 无限期静默挡住。这里不手动调用 Update，而是让真实的 IdleActionTimer 在 DoEvents
+        # 消息循环里到点自动触发，覆盖“悬停观察桌宠，等 3 分钟却没动画”的真实场景。
+        $script:QuickInputVisible = $true
+        Hide-SpeechBubble
+        $script:NextIdleActionAt = [DateTime]::UtcNow.AddMilliseconds(-1)
+        $timerDeadline = [DateTime]::UtcNow.AddSeconds(4)
+        while (-not $script:IsTemporaryAction -and [DateTime]::UtcNow -lt $timerDeadline) {
+            [System.Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 50
+        }
+        & $check "真实 Timer 到点时，快捷输入悬停中仍播放随机动作" ($script:IsTemporaryAction -and $script:CurrentActionId -ne "smile" -and $script:ActionStartSource -eq "random") "current=$($script:CurrentActionId) temp=$($script:IsTemporaryAction) quickInput=$($script:QuickInputVisible)"
+        $script:QuickInputVisible = $false
+        $script:ActionEndsAt = [DateTime]::UtcNow.AddMilliseconds(-1)
+        Update-IdleActionTimer
+        & $check "悬停回归测试后回到微笑" ($script:CurrentActionId -eq "smile" -and -not $script:IsTemporaryAction -and $script:ActionStartSource -eq "") "current=$($script:CurrentActionId)"
+
+        # 空闲主动说话与普通气泡/主动发言气泡的协调：普通提示只短延后；识屏/空闲/开场
+        # 这类主动发言气泡出现时，这一轮空闲搭话让路（25–35 分钟后再说）。
+        $script:IdleSpeechEnabled = $true
+        $script:AutoWalkEnabled = $false
+        $script:ContextSpeechQueue.Clear()
+        $script:ContextSpeechJob = $null
+        $script:ChatBusy = $false
+        $script:DialogOpen = $false
+        $script:QuickInputVisible = $false
+        $script:NextAutoWalkAt = [DateTime]::UtcNow.AddSeconds(-1)
+        Show-TransientSpeechBubble -Text "测试提示气泡"
+        $autoWalkOnTick = $script:AutoWalkTimer.GetType().GetMethod("OnTick", [System.Reflection.BindingFlags]::Instance -bor [System.Reflection.BindingFlags]::NonPublic)
+        if ($null -eq $autoWalkOnTick) { throw "找不到 AutoWalkTimer.OnTick，无法验证气泡退让。" }
+        $autoWalkOnTick.Invoke($script:AutoWalkTimer, @([EventArgs]::Empty))
+        $shortRemain = ($script:NextAutoWalkAt - [DateTime]::UtcNow).TotalSeconds
+        & $check "普通提示气泡只短延后，不把空闲搭话整轮推掉" ($shortRemain -gt 9 -and $shortRemain -lt 20 -and @($script:ContextSpeechQueue).Count -eq 0) "remaining=$([math]::Round($shortRemain, 1))s"
+        Hide-SpeechBubble
+        $script:NextAutoWalkAt = [DateTime]::UtcNow.AddSeconds(-1)
+        $autoWalkOnTick.Invoke($script:AutoWalkTimer, @([EventArgs]::Empty))
+        $idlePending = @($script:ContextSpeechQueue | Where-Object { $_.Kind -eq "idle" })
+        & $check "气泡消失后空闲搭话补上，并排到 25–35 分钟后" ($idlePending.Count -eq 1 -and (($script:NextAutoWalkAt - [DateTime]::UtcNow).TotalMinutes -gt 24))
+        $script:ContextSpeechQueue.Clear()
+        if ($null -ne $script:ContextSpeechQueueTimer) { $script:ContextSpeechQueueTimer.Stop() }
+        $script:NextAutoWalkAt = [DateTime]::UtcNow.AddSeconds(-1)
+        Show-TransientSpeechBubble -Text "测试主动搭话气泡"
+        $script:ActiveBubbleKind = "screen_interest"
+        $autoWalkOnTick.Invoke($script:AutoWalkTimer, @([EventArgs]::Empty))
+        & $check "主动发言气泡出现时本轮空闲搭话让路" ((($script:NextAutoWalkAt - [DateTime]::UtcNow).TotalMinutes -gt 24) -and @($script:ContextSpeechQueue).Count -eq 0)
+        Hide-SpeechBubble
+        $script:IdleSpeechEnabled = $false
 
         $script:IdleActionRandomEnabled = $false
         Schedule-NextIdleAction

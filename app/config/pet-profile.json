@@ -74,6 +74,6 @@
   "actions": {
     "metadataFile": "assets\\actions.json"
   },
-  "version": "2.2.0",
-  "versionLabel": "v2.2.0"
+  "version": "2.2.1",
+  "versionLabel": "v2.2.1"
 }

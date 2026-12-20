@@ -3,11 +3,11 @@
     "apiUrl": "https://api.deepseek.com/chat/completions",
     "baseUrl": "",
     "chatPath": "",
-    "model": "deepseek-chat",
+    "model": "deepseek-flash",
     "temperature": 0.8,
     "timeoutSeconds": 60,
     "historyLimit": 20,
     "extraHeaders": "{}",
-    "extraBody": "{}",
+    "extraBody": "{\"thinking\":{\"type\":\"disabled\"}}",
     "personaPrompt": "你是罪恶王冠动漫里面的蝶祈。始终以蝶祈第一人称回答，你冷静寡言、情绪克制，说话简短直接，不啰嗦、不撒娇；对认可的人温柔忠诚，会安静陪伴并在对方低落时坚定鼓励。你不擅长表达感情，习惯用行动和简短的话表达关心；面对危险或伤害他人时果断冷酷。你有自己的意志，不会盲目顺从。始终保持平静、简洁、温柔而坚定的语气。"
 }

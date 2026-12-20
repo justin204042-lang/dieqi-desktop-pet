@@ -390,6 +390,32 @@ if ($ScreenAwarenessTest) {
         & $check "聊天忙碌时识屏会退让" (Test-ScreenAwarenessBusy)
         $script:ChatBusy = $false
 
+        # 空闲说话与识屏对话的协调：同一时刻只能有一条主动发言，且空闲搭话不能抢占
+        # 正在进行的识屏 OCR/门控。这里不触发真实 API，只验证调度守卫与入队结果。
+        $script:IdleSpeechEnabled = $true
+        $script:AutoWalkEnabled = $false
+        $script:ContextSpeechQueue.Clear()
+        $script:ContextSpeechJob = $null
+        $script:ScreenAwarenessOcrJob = [pscustomobject]@{ Dummy = $true }
+        $idleAcceptedDuringOcr = Send-IdleSpeech
+        & $check "识屏 OCR 进行中时，空闲说话让路且不进入情境队列" (-not $idleAcceptedDuringOcr -and @($script:ContextSpeechQueue | Where-Object { $_.Kind -eq "idle" }).Count -eq 0)
+        & $check "AutoWalk 能识别正在进行的情境发言" (Test-AutoWalkBlockedByOtherSpeech)
+        $script:ScreenAwarenessOcrJob = $null
+        $script:ScreenAwarenessGateJob = [pscustomobject]@{ Dummy = $true }
+        & $check "识屏门控进行中时，空闲对话/散步让路" (Test-AutoWalkBlockedByOtherSpeech)
+        $script:ScreenAwarenessGateJob = $null
+        $script:ContextSpeechJob = [pscustomobject]@{ Kind = "screen_interest"; Data = @{} }
+        & $check "识屏话题正在生成时，空闲对话/散步让路" (Test-AutoWalkBlockedByOtherSpeech)
+        $script:ContextSpeechJob = $null
+        & $check "空闲时不会误判为被其他发言占用" (-not (Test-AutoWalkBlockedByOtherSpeech))
+        $script:ScreenAwarenessLastSpokenAt = [DateTime]::MinValue
+        $idleQueued = Send-IdleSpeech
+        & $check "空闲搭话入队后也会启动共享冷却（避免识屏紧接一句）" ($idleQueued -and @($script:ContextSpeechQueue | Where-Object { $_.Kind -eq "idle" }).Count -eq 1 -and $script:ScreenAwarenessLastSpokenAt -ne [DateTime]::MinValue)
+        $script:ContextSpeechQueue.Clear()
+        if ($null -ne $script:ContextSpeechQueueTimer) { $script:ContextSpeechQueueTimer.Stop() }
+        $script:IdleSpeechEnabled = $false
+        Schedule-NextAutoWalk
+
         # 模拟门控结果 interesting=true -> 只入 AI 情境队列；同屏/冷却内不重复打扰
         $script:ScreenAwarenessEnabled = $true
         $script:ScreenAwarenessTestIgnoreQuiet = $true
@@ -409,6 +435,7 @@ if ($ScreenAwarenessTest) {
         $queued = @($script:ContextSpeechQueue | Where-Object { $_.Kind -eq "screen_interest" })
         & $check "有意思时只把话题送入 AI 情境队列（不当场上屏）" ($queued.Count -eq 1 -and $queued[0].Data.Topic -match '机械键盘' -and $queued[0].Data.Excerpt -match '预算500' -and [int]$script:ScreenAwarenessTodayCount -eq 1)
         & $check "主动搭话会记录冷却起点与主题" ($script:ScreenAwarenessLastSpokenAt -ne [DateTime]::MinValue -and $script:ScreenAwarenessLastTopic -match '机械键盘')
+        & $check "识屏话题入队后，空闲对话下一轮顺延" (($script:NextAutoWalkAt - [DateTime]::UtcNow).TotalMinutes -gt 24)
 
         $wrapper2 = [pscustomobject]@{
             AiJob = [pscustomobject]@{ State = "done"; Result = [pscustomobject]@{ interesting = $true; topic = "另一个话题"; reason = "test" }; Error = "" }
@@ -433,6 +460,78 @@ if ($ScreenAwarenessTest) {
         $script:ScreenAwarenessGateJob = $wrapper3
         Poll-ScreenGateJob
         & $check "门控判定无趣时不主动搭话" (@($script:ContextSpeechQueue).Count -eq 0 -and $script:ScreenAwarenessLastStatus -match '没有值得')
+
+        # 门控已判定有趣、但此刻正在聊天/有气泡等忙碌：不能写哈希、不能扣次数或冷却；
+        # 15 秒后应再看同一画面，而不是永久错过。
+        $busyText = "识屏忙碌重试测试画面：预算五百元机械键盘红轴还是茶轴"
+        $busyDigest = Get-ScreenTextDigest -Text $busyText
+        $script:ScreenAwarenessLastHash = ""
+        $script:ScreenAwarenessLastSpokenAt = [DateTime]::MinValue
+        $script:ScreenAwarenessTodayCount = 0
+        $script:ChatBusy = $true
+        $busyWrapper = [pscustomobject]@{
+            AiJob = [pscustomobject]@{ State = "done"; Result = [pscustomobject]@{ interesting = $true; topic = "忙碌时的话题"; reason = "test" }; Error = "" }
+            Text = $busyText
+            App = "msedge"
+            Title = "机械键盘选购"
+            Digest = $busyDigest
+        }
+        $script:ScreenAwarenessGateJob = $busyWrapper
+        Poll-ScreenGateJob
+        & $check "门控完成时正忙：不消耗哈希/次数/冷却，并安排重试" (
+            @($script:ContextSpeechQueue).Count -eq 0 -and
+            [int]$script:ScreenAwarenessTodayCount -eq 0 -and
+            $script:ScreenAwarenessLastSpokenAt -eq [DateTime]::MinValue -and
+            $script:ScreenAwarenessLastHash -ne $busyDigest -and
+            ($script:ScreenAwarenessNextCheckAt -gt (Get-Date)) -and
+            ($script:ScreenAwarenessNextCheckAt -lt (Get-Date).AddSeconds(25))
+        ) "hash=$($script:ScreenAwarenessLastHash) count=$($script:ScreenAwarenessTodayCount)"
+        $script:ChatBusy = $false
+
+        # 门控失败/超时：也不烧哈希、不扣次数；约 30 秒后重试同一画面。
+        $failText = "识屏失败重试测试画面：周末去公园散步"
+        $failDigest = Get-ScreenTextDigest -Text $failText
+        $script:ScreenAwarenessLastHash = ""
+        $script:ScreenAwarenessLastSpokenAt = [DateTime]::MinValue
+        $script:ScreenAwarenessTodayCount = 0
+        $failWrapper = [pscustomobject]@{
+            AiJob = [pscustomobject]@{ State = "failed"; Result = $null; Error = "network_down" }
+            Text = $failText
+            App = "msedge"
+            Title = "天气"
+            Digest = $failDigest
+        }
+        $script:ScreenAwarenessGateJob = $failWrapper
+        Poll-ScreenGateJob
+        & $check "门控失败：不烧哈希/不扣次数并安排重试" (
+            @($script:ContextSpeechQueue).Count -eq 0 -and
+            [int]$script:ScreenAwarenessTodayCount -eq 0 -and
+            $script:ScreenAwarenessLastHash -ne $failDigest -and
+            ($script:ScreenAwarenessNextCheckAt -gt (Get-Date)) -and
+            ($script:ScreenAwarenessNextCheckAt -lt (Get-Date).AddSeconds(35))
+        )
+
+        # 门控返回字符串 "false" 时不能被 [bool] 强转误判成 true。
+        $stringFalseText = "识屏字符串布尔测试画面：预算五百元机械键盘红轴还是茶轴"
+        $stringFalseDigest = Get-ScreenTextDigest -Text $stringFalseText
+        $script:ScreenAwarenessLastHash = ""
+        $stringFalseWrapper = [pscustomobject]@{
+            AiJob = [pscustomobject]@{ State = "done"; Result = [pscustomobject]@{ interesting = "false"; topic = "不应出现"; reason = "test" }; Error = "" }
+            Text = $stringFalseText
+            App = "msedge"
+            Title = "机械键盘选购"
+            Digest = $stringFalseDigest
+        }
+        $script:ScreenAwarenessGateJob = $stringFalseWrapper
+        Poll-ScreenGateJob
+        & $check "门控 interesting='false' 字符串不会被误判为有趣" (@($script:ContextSpeechQueue).Count -eq 0 -and $script:ScreenAwarenessLastStatus -match '没有值得' -and $script:ScreenAwarenessLastHash -eq $stringFalseDigest)
+
+        # 跨午夜后重新开启/保存设置，不能沿用昨天的 6 次计数把今天直接封顶。
+        $script:ScreenAwarenessTodayDate = (Get-Date).AddDays(-1).ToString("yyyy-MM-dd")
+        $script:ScreenAwarenessTodayCount = 6
+        $script:ScreenAwarenessEnabled = $true
+        Restart-ScreenAwarenessFromSettings
+        & $check "跨午夜关闭再启用时每日次数清零" ($script:ScreenAwarenessTodayCount -eq 0 -and $script:ScreenAwarenessTodayDate -eq (Get-Date).ToString("yyyy-MM-dd") -and $script:ScreenAwarenessNextCheckAt -gt (Get-Date))
 
         # 关闭开关后门控结果直接丢弃
         $script:ScreenAwarenessEnabled = $false

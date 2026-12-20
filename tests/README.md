@@ -18,7 +18,7 @@ pwsh -NoProfile -File .\tests\run-tests.ps1 -IncludeVoice
 |---|---|
 | ActionCatalogTest | 动态发现全部 17 套动作；新增临时目录会自动进入 AI 清单、默认启用随机/AI，移除后恢复；不硬编码数量 |
 | ActionDirectiveTest | 标准 `[[action:id]]`、中文动作名/别名、全角方括号、行首/行尾、未知动作忽略、JSON action 字段；标记不进入 `zh/en` |
-| ActionSmokeTest | 通过反射触发 OnDoubleClick 验证双击切换；临时动作播放/回退；待机随机只选合法动作、到点自动播放并回待机；**基础动作为微笑时也自动随机播放并回到微笑**；默认 3 分钟排期、关闭后不播放；真实打开设置窗，切换开关/填 7 分钟/保存并校验 settings.json；AI 标记与气泡时序：气泡可见后才播 `shy`，标记不泄漏进气泡与聊天历史；语音关闭时仍触发 |
+| ActionSmokeTest | 通过反射触发 OnDoubleClick 验证双击切换；临时动作播放/回退；待机随机只选合法动作、到点自动播放并回待机；**基础动作为微笑时也自动随机播放并回到微笑**；**v2.2.1：真实 IdleActionTimer 走 DoEvents 到点触发；快捷输入悬停中仍播放；切换基础动作不重置排期；普通提示气泡短延后/主动气泡让路**；默认 3 分钟排期、关闭后不播放；真实打开设置窗，切换开关/填 7 分钟/保存并校验 settings.json；AI 标记与气泡时序：气泡可见后才播 `shy`，标记不泄漏进气泡与聊天历史；语音关闭时仍触发 |
 | EmptyStateSmokeTest | 真实 WinForms 打开“待办事项”“提醒”窗口并强制重绘空态插画；通过 UI 线程异常钩子断言无 `ThreadException`（覆盖之前的 DrawCurve 参数类型报错） |
 | ContextSpeechTest | 离线 36 项：右键一级菜单新结构（含记忆入口与识屏开关）；11 种情境提示词包含时间/内容/时长等事实且要求双语；指令确认与到点只进入 AI 队列，不直接弹旧纯中文气泡、不写预置助手文案；提醒/倒计时本地立即生效；不再预生成 en/audio；断网时到点/确认只给中性系统通知，开场保持安静 |
 | IdleSpeechSmokeTest | 空闲主动说话先进入 AI 情境队列；注入一条合成结果走真实 Piper 语音 + 双语气泡；不追加聊天历史 |
@@ -45,7 +45,7 @@ pwsh -NoProfile -STA -ExecutionPolicy Bypass -File .\app\dieqi-pet.ps1 -Interact
 |---|---|
 | MemoryTest | 28 项：长期记忆添加/去重/更新/删除/持久化/禁用、类别推断、提示词注入、明确记住/忘掉指令（含“记住以后叫我阿哲”）、近似匹配、后台抽取 add/update/remove 与去重、不写敏感/不加重复 |
 | AssistantPlanTest | 29 项：提醒意图识别、规划提示词带当前时间/待提醒列表、合成 create/delete/clarify/past 的本地执行与落盘、不存在的 id 不误删、删除确认/找不到提示（区分问时间与找不到）、过期提醒启动只标 expired 不顺延、开场说明、不重复报告、到点只触发一次、重启保持 fired |
-| ScreenAwarenessTest | 18 项：默认关闭、摘要去重、23:00–08:00 静默与下个检查点、**真实 Windows OCR 图片识字**、异步 OCR 调用链/临时文件清理、门控提示词包含 OCR/应用/长期喜好并声明不可信外部数据、忙碌退让、有意思才入队、冷却内不重复、无趣不打扰、关闭后丢弃 |
+| ScreenAwarenessTest | **29 项（v2.2.1）**：默认关闭、摘要去重、23:00–08:00 静默与下个检查点、**真实 Windows OCR 图片识字**、异步 OCR 调用链/临时文件清理、门控提示词包含 OCR/应用/长期喜好并声明不可信外部数据、忙碌退让、识屏 OCR/门控/话题生成时空闲对话与散步让路、空闲搭话共享冷却、识屏入队后空闲顺延、有意思才入队、冷却内不重复、无趣不打扰、**门控忙碌/失败不烧哈希并安排重试、字符串 `"false"` 不误判、跨午夜清零次数**、关闭后丢弃 |
 | MemoryManagerSmokeTest | 真实打开「记忆与习惯」窗口（3 条数据、状态条、选中启用编辑/删除、空态）+ 真实弹窗添加/编辑/删除并校验 memory.json（覆盖占位符与 sender 修复） |
 | ActionSmokeTest（更新） | 除原动作断言外：设置窗为 6 页；记忆/识屏开关存在；识屏点开状态文字变开启；填间隔 5/冷却 25 保存；settings.json 含 memoryEnabled/screenAwarenessEnabled/间隔/冷却；识屏定时器启动 |
 
@@ -61,6 +61,13 @@ pwsh -NoProfile -STA -ExecutionPolicy Bypass -File .\app\dieqi-pet.ps1 -ScreenAw
 - `AssistantPlanSmokeTest`：问“明天晚上十一点提醒我睡觉” → 规划为明天 23:00、text=睡觉、source=assistant、写入普通 reminders.json；再问“把明天晚上十一点提醒我睡觉的提醒删掉” → 删除并清空列表。
 - `ScreenAwarenessSmokeTest`：用一段模拟 OCR 摘录（预算 500 元内写代码的机械键盘）+ 长期记忆，真实调用兴趣门控；断言 interesting=true、进入 `screen_interest` 队列、AI 生成非空双语台词并渲染。实际前台窗口截图/OCR 路径由离线测试的 Windows OCR 真实图片与异步调用链验证；桌宠正式运行时由 `screen_ocr.ps1` 捕获当前前台窗口。
 - 排错：`DIEQI_MEMORY_TRACE`、`DIEQI_ASSISTANT_TRACE`、`DIEQI_SCREEN_TRACE` 均可指定日志文件（默认不写）。
+
+## v2.2.1 新增验证
+
+- **随机动作真实计时/悬停回归**（`ActionSmokeTest`）：用真实 `IdleActionTimer` 在 `DoEvents` 消息循环里等一次到点，而不是只手动调用 `Update-IdleActionTimer`；覆盖快捷输入悬停中仍播放、切换基础动作不重置既有排期、普通提示气泡 15 秒短延后、主动发言气泡让出本轮。
+- **识屏/空闲协调**（`ScreenAwarenessTest`）：识屏 OCR、门控、话题生成期间空闲对话和散步让路；空闲入队后启动共享冷却、识屏入队后空闲顺延；门控完成时正忙/失败不写哈希、不扣次数/冷却，15/30 秒后重试；`interesting` 字符串 `"false"` 不误判；跨午夜保存/重启清空昨日计数。
+- **真实隔离运行**（`%TEMP%\dieqi-v221-live-idle-after`、`dieqi-v221-screen-live`）：3 分钟随机动作真实 PLAY/RESTORE trace；1 分钟识屏真实前台窗口 OCR（`chars=40`）→ 门控 YES → 双语 `screen_interest` → TTS wav。证据见 `..\验收资料\蝶祈-v2.2.1-*`。
+- **模型切换**：`ai-config.json` 使用 `deepseek-flash` + `extraBody={"thinking":{"type":"disabled"}}`，真实 chat_request / 情境/门控调用不出现 `reasoning_content`；旧名 `deepseek-chat` 已在本次切掉，安装程序模板同步更新。
 
 ## 真实 AI 动作联调
 
@@ -82,6 +89,8 @@ Remove-Item Env:DIEQI_CHAT_SMOKE_PROMPT, Env:DIEQI_CHAT_SMOKE_EXPECT_ACTION
 - 「记忆与习惯…」：添加一条、编辑、删除、清空；重启后仍保留；聊天说“记住：我不吃香菜”后立即出现并确认；关闭长期记忆后确认不再注入。
 - 口语“明天晚上十一点提醒我睡觉”：确认提醒列表出现明天 23:00 / 睡觉；再说“把…删掉”确认消失；手改 reminders.json 放一条昨天 pending 后重启：应显示「已过期」且开场说明，不补发、不改到今天/明天。
 - 开启「识屏主动聊天」，在浏览器打开与长期兴趣明显相关的内容，等待一次检查（间隔/冷却按设置）；确认只在有意思时主动搭话；关闭后不再读取；锁屏/聊天/夜间不主动。
+- v2.2.1：把鼠标停在桌宠上出现快捷输入条并保持不动，等随机动作到点仍应播放；双击改变基础动作后既有倒计时不重置；出现普通提示气泡后约 15 秒内应补上空闲搭话。
+- v2.2.1：同时打开空闲主动说话与识屏，等两者都到点：不应同时两句；识屏 OCR/门控时先让识屏完成；识屏说完后空闲轮次顺延；聊天/设置打开时识屏延后 15 秒再试。
 - 在设置里打开提醒弹窗，填一个 1–2 分钟后的提醒并创建：确认气泡应显示日语原文 + 中文并朗读，而不是旧的纯中文“已设置提醒…（语音生成中）”；倒计时弹窗同理。
 - 在聊天框发“倒计时 1 分钟”或“1分钟后提醒我喝水”：确认双语 + 语音；到点再收到 AI 生成的双语提醒；提醒到点不应追加聊天历史。
 - 断开网络/清空 Key 后创建提醒：确认显示「系统通知：…」、不朗读；到点显示「提醒到点了：…」；恢复网络后下一事件恢复 AI 台词。

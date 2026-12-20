@@ -251,9 +251,16 @@ function Poll-ScreenOcrJob {
             $script:ScreenAwarenessLastStatus = "尚未配置 AI，识屏只做本地 OCR，不主动搭话"
             return
         }
-        # 只有真正要进入兴趣门控时才记住“这段文字已经处理过”；冷却/上限期间看到的画面
-        # 不设哈希，冷却结束后如果仍在该页面，仍有机会被重新评估（期间不调用 AI）。
-        $script:ScreenAwarenessLastHash = $digest
+        # OCR 运行期间用户可能已经开始聊天、打开设置或触发了别的主动发言。发往 AI 之前
+        # 再复检一次忙碌；忙时把检查顺延，不记哈希、不扣次数，之后仍可评估同一画面。
+        if (Test-ScreenAwarenessBusy) {
+            $script:ScreenAwarenessNextCheckAt = (Get-Date).AddSeconds(15)
+            $script:ScreenAwarenessLastStatus = "你正在忙，稍后再看这次画面"
+            Write-ScreenTrace "GATE_DEFER_BUSY_BEFORE_START"
+            return
+        }
+        # 注意：LastHash 只在门控确认“无趣”或成功入队后才写入。门控失败、忙碌跳过或
+        # 被用户聊天取消时不能烧掉哈希，否则同一画面之后不会再被评估。
         $gateMessages = @(Get-ScreenAwarenessGateMessages -Text $text -App $app -Title $title)
         try {
             $gateJob = Start-AiJsonJob -Config $config -Messages $gateMessages -Name "screen-gate" -Temperature 0.1 -TimeoutSeconds 18
@@ -262,6 +269,7 @@ function Poll-ScreenOcrJob {
                 Text = $text
                 App = $app
                 Title = $title
+                Digest = $digest
             }
             $script:ScreenAwarenessGatePollTimer.Start()
             $script:ScreenAwarenessLastStatus = "正在判断是否有值得聊的点…"
@@ -269,6 +277,7 @@ function Poll-ScreenOcrJob {
         }
         catch {
             $script:ScreenAwarenessLastStatus = "兴趣判断启动失败：" + $_.Exception.Message
+            $script:ScreenAwarenessNextCheckAt = (Get-Date).AddSeconds(30)
             Write-ScreenTrace ("GATE_START_ERROR " + $_.Exception.Message)
         }
     }
@@ -287,20 +296,35 @@ function Poll-ScreenGateJob {
     $script:ScreenAwarenessGatePollTimer.Stop()
     $script:ScreenAwarenessGateJob = $null
     if (-not [bool]$script:ScreenAwarenessEnabled) { return }
+    $digest = if ($wrapper.PSObject.Properties.Name -contains "Digest") {
+        [string]$wrapper.Digest
+    }
+    else {
+        # 兼容旧测试/旧 wrapper；真实门控 wrapper 总会带 Digest。
+        Get-ScreenTextDigest -Text ([string]$wrapper.Text)
+    }
     if ($null -eq $wrapper.AiJob -or [string]$wrapper.AiJob.State -ne "done" -or $null -eq $wrapper.AiJob.Result) {
         $reason = if ($null -ne $wrapper.AiJob) { [string]$wrapper.AiJob.Error } else { "未知错误" }
-        $script:ScreenAwarenessLastStatus = "兴趣判断没有完成，这次不主动搭话"
+        $script:ScreenAwarenessLastStatus = "兴趣判断没有完成，稍后重试这次画面"
+        $script:ScreenAwarenessNextCheckAt = (Get-Date).AddSeconds(30)
         Write-ScreenTrace ("GATE_FAIL " + $reason)
         return
     }
     $data = $wrapper.AiJob.Result
     $interesting = $false
-    if ($data.PSObject.Properties.Name -contains "interesting") { $interesting = [bool]$data.interesting }
+    if ($data.PSObject.Properties.Name -contains "interesting") {
+        # 只接受真正的 JSON 布尔值，或刚好是字符串 "true"；"false"/"0" 之类不能被
+        # PowerShell 的 [bool] 强制转换误判成 true。
+        $rawInteresting = $data.interesting
+        if ($rawInteresting -is [bool]) { $interesting = [bool]$rawInteresting }
+        elseif ($rawInteresting -is [string]) { $interesting = ($rawInteresting.Trim().ToLowerInvariant() -eq "true") }
+    }
     $topic = ""
     if ($data.PSObject.Properties.Name -contains "topic") { $topic = ([string]$data.topic).Trim() }
     $reason = ""
     if ($data.PSObject.Properties.Name -contains "reason") { $reason = ([string]$data.reason).Trim() }
     if (-not $interesting) {
+        if (-not [string]::IsNullOrWhiteSpace($digest)) { $script:ScreenAwarenessLastHash = $digest }
         $script:ScreenAwarenessLastStatus = "看过：这次没有值得主动聊的点"
         Write-ScreenTrace ("GATE_NO reason={0}" -f $reason)
         return
@@ -319,12 +343,15 @@ function Poll-ScreenGateJob {
     }
     if (Test-ScreenAwarenessQuietNow -Now $now) { return }
     if (Test-ScreenAwarenessBusy) {
-        $script:ScreenAwarenessLastStatus = "发现一个点，但你正在忙，先不打扰"
-        Write-ScreenTrace "GATE_SKIP_BUSY"
+        # 忙只是“这一拍不合适”：不写哈希、不扣次数/冷却，十几秒后再看同一画面。
+        $script:ScreenAwarenessLastStatus = "发现一个点，但你正在忙，过一会儿再看"
+        $script:ScreenAwarenessNextCheckAt = $now.AddSeconds(15)
+        Write-ScreenTrace "GATE_SKIP_BUSY_RETRY"
         return
     }
     $excerpt = [string]$wrapper.Text
     if ($excerpt.Length -gt 1400) { $excerpt = $excerpt.Substring(0, 1400) }
+    if (-not [string]::IsNullOrWhiteSpace($digest)) { $script:ScreenAwarenessLastHash = $digest }
     $script:ScreenAwarenessTodayCount++
     $script:ScreenAwarenessLastSpokenAt = $now
     $script:ScreenAwarenessLastTopic = $topic
@@ -335,6 +362,8 @@ function Poll-ScreenGateJob {
         App = [string]$wrapper.App
         Title = [string]$wrapper.Title
     })
+    # 识屏话题入队即让空闲搭话/散步从此刻重新等 25–35 分钟，避免紧接着又开口。
+    Schedule-NextAutoWalk
     Write-ScreenTrace ("GATE_YES topic={0} count={1}" -f $topic, $script:ScreenAwarenessTodayCount)
 }
 
@@ -388,7 +417,12 @@ function Restart-ScreenAwarenessFromSettings {
         $script:ScreenAwarenessNextCheckAt = [DateTime]::MaxValue
         return
     }
-    $script:ScreenAwarenessTodayDate = (Get-Date).ToString("yyyy-MM-dd")
+    $today = (Get-Date).ToString("yyyy-MM-dd")
+    if ($script:ScreenAwarenessTodayDate -ne $today) {
+        # 跨午夜后保存设置/重新开启时也要清零昨天的次数；只改日期不清次数会把当天直接封顶。
+        $script:ScreenAwarenessTodayDate = $today
+        $script:ScreenAwarenessTodayCount = 0
+    }
     $interval = [Math]::Max(1, [Math]::Min(30, [int]$script:ScreenAwarenessIntervalMinutes))
     if ($ResetSchedule -or $script:ScreenAwarenessNextCheckAt -eq [DateTime]::MaxValue) {
         $script:ScreenAwarenessNextCheckAt = (Get-Date).AddSeconds(12)
