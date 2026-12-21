@@ -70,6 +70,8 @@ def main():
         import piper_tts.phonemize_espeak as _pe
         ESPEAK_DATA_DIR = _pe.ESPEAK_DATA_DIR
 
+    from piper_tts.config import SynthesisConfig
+
     espeak_dir = args.espeak_dir or str(ESPEAK_DATA_DIR)
     if os.path.isdir(espeak_dir):
         # Legacy env var (honoured by older piper builds); piper-tts 1.9 also gets the
@@ -88,9 +90,10 @@ def main():
     _cache = {}
 
     def clean_text(text):
-        """Same cleaning rule as the original voice-lite server (CJK -> space)."""
+        """Remove kanji only; keep kana and punctuation so piper can phrase/split sentences."""
         text = text or ""
-        text = re.sub(r"[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]", " ", text)
+        # 模型只支持假名；汉字仍要去掉（espeak 日语读不了汉字）
+        text = re.sub(r"[\u4e00-\u9fff]", " ", text)
         text = re.sub(r"\s+", " ", text).strip()
         return text
 
@@ -102,7 +105,15 @@ def main():
         buf = io.BytesIO()
         with _lock:
             with wave.open(buf, "wb") as w:
-                VOICE.synthesize_wav(text, w)
+                VOICE.synthesize_wav(
+                    text,
+                    w,
+                    syn_config=SynthesisConfig(
+                        sentence_silence=0.45,   # 句间静音秒数（0 → 0.45）
+                        noise_scale=0.6,          # 原默认 0.667
+                        noise_w_scale=0.35,       # 原默认 0.8，降低时长随机抖动
+                    ),
+                )
         data = buf.getvalue()
         if len(_cache) > 64:
             _cache.clear()

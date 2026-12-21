@@ -74,9 +74,10 @@ $repoUrl = "https://github.com/$repo"
 
 # 把更新仓库写入模板配置（用户数据里的旧配置不参与此字段的发布构建）。
 $profile.update.repository = $repo
+$profileJson = (($profile | ConvertTo-Json -Depth 12) + "`n").Replace("`r`n", "`n")
 [System.IO.File]::WriteAllText(
     (Join-Path $appDir "config\pet-profile.json"),
-    (($profile | ConvertTo-Json -Depth 12) + "`n"),
+    $profileJson,
     [System.Text.UTF8Encoding]::new($false)
 )
 Write-Host "Release target: $productName v$Version -> $repo"

@@ -21,6 +21,8 @@
     [switch]$MemorySmokeTest,
     [switch]$AssistantPlanSmokeTest,
     [switch]$ScreenAwarenessSmokeTest,
+    [switch]$WebSearchTest,
+    [switch]$WebSearchSmokeTest,
     [switch]$MemoryManagerSmokeTest,
     [switch]$ActionCatalogTest,
     [switch]$ActionDirectiveTest,
@@ -37,7 +39,7 @@ $ErrorActionPreference = "Stop"
 $script:IsTestMode = @($PSBoundParameters.Keys | Where-Object { $_ -match 'Test$' }).Count -gt 0
 # 除需要真实 AI 配置的对话测试外，所有内置测试默认写入独立测试数据目录，
 # 不会读写用户的正式设置、聊天记录、待办或提醒。
-if ($script:IsTestMode -and -not ($ChatSmokeTest -or $ConversationSmokeTest -or $QuickChatSmokeTest -or $ContextSpeechSmokeTest -or $InteractionSpeechSmokeTest -or $MemorySmokeTest -or $AssistantPlanSmokeTest -or $ScreenAwarenessSmokeTest) -and [string]::IsNullOrWhiteSpace($DataDirectory)) {
+if ($script:IsTestMode -and -not ($ChatSmokeTest -or $ConversationSmokeTest -or $QuickChatSmokeTest -or $ContextSpeechSmokeTest -or $InteractionSpeechSmokeTest -or $MemorySmokeTest -or $AssistantPlanSmokeTest -or $ScreenAwarenessSmokeTest -or $WebSearchSmokeTest) -and [string]::IsNullOrWhiteSpace($DataDirectory)) {
     $DataDirectory = Join-Path $PSScriptRoot "voice-runtime\smoke-settings\test-data"
 }
 $script:UpdaterPath = Join-Path $PSScriptRoot "updater.ps1"
@@ -967,8 +969,8 @@ function Get-DefaultPetProfile {
 {
   "name": "蝶祈",
   "appTitle": "蝶祈桌宠",
-  "version": "2.2.1",
-  "versionLabel": "v2.2.1",
+  "version": "2.3.0",
+  "versionLabel": "v2.3.0",
   "dataDirectory": "DieqiDesktopPet",
   "tempFilePrefix": "dieqi",
   "voicePort": 9881,
@@ -1329,7 +1331,7 @@ if ([string]::IsNullOrWhiteSpace($script:PetName)) { $script:PetName = "桌宠" 
 $script:IsWalking = $false
 $script:IsAutoWalking = $false
 $script:AutoWalkEnabled = $true
-$script:IdleSpeechEnabled = $true
+$script:IdleSpeechEnabled = $false
 $script:IdleActionRandomEnabled = $true
 $script:IdleActionIntervalMinutes = 3
 $script:AutoWalkEndsAt = [DateTime]::MaxValue
@@ -1395,6 +1397,7 @@ $script:PendingSpeechChineseOnly = $false
 $script:PendingSpeechKind = "chat"
 $script:VoiceEnabled = $true
 $script:ChatBusy = $false
+$script:LastChatSources = @()
 $script:DialogOpen = $false
 $script:ActiveSettingsDialog = $null
 $script:SettingsUi = $null
@@ -1488,6 +1491,11 @@ $script:ScreenAwarenessLastCheckAt = [DateTime]::MinValue
 $script:ScreenAwarenessNextCheckAt = [DateTime]::MaxValue
 $script:ScreenAwarenessLastSpokenAt = [DateTime]::MinValue
 $script:ScreenAwarenessLastHash = ""
+# 空闲聊天：连续观察到同一画面的次数（与识屏“有趣内容”门控相互独立）。
+$script:ScreenAwarenessLastObservedHash = ""
+$script:ScreenAwarenessUnchangedCount = 0
+$script:ScreenAwarenessStableIdleTriggered = $false
+$script:ScreenAwarenessIdleUnchangedThreshold = 3
 $script:ScreenAwarenessLastTopic = ""
 $script:ScreenAwarenessLastStatus = ""
 $script:ScreenAwarenessTodayDate = ""
@@ -1498,6 +1506,10 @@ $script:ScreenAwarenessOcrPollTimer = $null
 $script:ScreenAwarenessGateJob = $null
 $script:ScreenAwarenessGatePollTimer = $null
 $script:ScreenAwarenessTracePath = [Environment]::GetEnvironmentVariable("DIEQI_SCREEN_TRACE")
+$script:WebSearchEnabled = $true
+$script:WebSearchDailyLimit = 30
+$script:WebSearchDate = ""
+$script:WebSearchCount = 0
 $script:StartupExpiredReminders = @()
 $script:MemoryManagerWindow = $null
 $script:MemoryListView = $null
@@ -1624,7 +1636,7 @@ function Save-Settings {
     try {
         [System.IO.Directory]::CreateDirectory($script:SettingsDirectory) | Out-Null
         [ordered]@{
-            version = 15
+            version = 16
             left = $script:Form.Left
             top = $script:Form.Top
             width = $script:Form.Width
@@ -1645,6 +1657,9 @@ function Save-Settings {
             screenAwarenessEnabled = [bool]$script:ScreenAwarenessEnabled
             screenAwarenessIntervalMinutes = [int]$script:ScreenAwarenessIntervalMinutes
             screenAwarenessCooldownMinutes = [int]$script:ScreenAwarenessCooldownMinutes
+            webSearchEnabled = [bool]$script:WebSearchEnabled
+            webSearchDate = [string]$script:WebSearchDate
+            webSearchCount = [int]$script:WebSearchCount
         } | ConvertTo-Json | Set-Content -LiteralPath $script:SettingsPath -Encoding UTF8
     }
     catch {
@@ -1833,7 +1848,7 @@ function Restore-Settings {
         }
 
         $settings = Get-Content -Raw -LiteralPath $script:SettingsPath | ConvertFrom-Json
-        if ([int]$settings.version -notin @(12, 13, 14, 15)) {
+        if ([int]$settings.version -notin @(12, 13, 14, 15, 16)) {
             Set-PetSize $script:DefaultWidth
             Reset-PetPosition
             Schedule-NextAutoWalk
@@ -1895,9 +1910,22 @@ function Restore-Settings {
                 $script:ScreenAwarenessCooldownMinutes = [Math]::Max(5, [Math]::Min(180, $parsedCooldown))
             }
         }
+        if ($null -ne $settings.webSearchEnabled) {
+            $script:WebSearchEnabled = [bool]$settings.webSearchEnabled
+        }
+        if ($null -ne $settings.webSearchDate) {
+            $script:WebSearchDate = [string]$settings.webSearchDate
+        }
+        if ($null -ne $settings.webSearchCount) {
+            $parsedSearchCount = 0
+            if ([int]::TryParse([string]$settings.webSearchCount, [ref]$parsedSearchCount)) {
+                $script:WebSearchCount = [Math]::Max(0, [Math]::Min(100000, $parsedSearchCount))
+            }
+        }
         $autoWalkItem.Checked = $script:AutoWalkEnabled
         $idleSpeechItem.Checked = $script:IdleSpeechEnabled
         $idleActionItem.Checked = $script:IdleActionRandomEnabled
+        $webSearchItem.Checked = $script:WebSearchEnabled
         $voiceToggleItem.Checked = $script:VoiceEnabled
         if ($null -ne $settings.voiceModel -and -not [string]::IsNullOrWhiteSpace([string]$settings.voiceModel)) {
             $selected = Get-VoiceModels | Where-Object { $_.id -eq [string]$settings.voiceModel } | Select-Object -First 1
@@ -1965,6 +1993,28 @@ function Load-AiConfig {
     if ([string]::IsNullOrWhiteSpace([string]$merged.apiUrl) -and
         -not [string]::IsNullOrWhiteSpace([string]$merged.baseUrl)) {
         $merged.apiUrl = "$(([string]$merged.baseUrl).TrimEnd('/'))/$(([string]$merged.chatPath).TrimStart('/'))"
+    }
+    # 联网搜索工具只允许由普通聊天主请求显式注入；配置里的 extraBody.tools / tool_choice
+    # 一律剔除，避免记忆整理、提醒规划、情境发言等后台请求意外带上工具。
+    if (-not [string]::IsNullOrWhiteSpace([string]$merged.extraBody)) {
+        try {
+            $extraBodyObject = [string]$merged.extraBody | ConvertFrom-Json
+            if ($null -ne $extraBodyObject) {
+                $removedToolConfig = $false
+                foreach ($toolKey in @("tools", "tool_choice")) {
+                    if ($null -ne $extraBodyObject.PSObject.Properties[$toolKey]) {
+                        $extraBodyObject.PSObject.Properties.Remove($toolKey)
+                        $removedToolConfig = $true
+                    }
+                }
+                if ($removedToolConfig) {
+                    $merged.extraBody = $extraBodyObject | ConvertTo-Json -Depth 20 -Compress
+                }
+            }
+        }
+        catch {
+            # 无效 extraBody 留给后续请求的 JSON 校验报错，不改写原文。
+        }
     }
     return [pscustomobject]$merged
 }
@@ -3639,13 +3689,14 @@ function Show-AiSettingsDialog {
     $card.BackColor = [System.Drawing.Color]::FromArgb(31, 45, 38)
     $card.Padding = [System.Windows.Forms.Padding]::new(22, 18, 22, 14)
     $card.ColumnCount = 2
-    $card.RowCount = 6
+    $card.RowCount = 7
     $card.ColumnStyles.Add([System.Windows.Forms.ColumnStyle]::new([System.Windows.Forms.SizeType]::Absolute, 170)) | Out-Null
     $card.ColumnStyles.Add([System.Windows.Forms.ColumnStyle]::new([System.Windows.Forms.SizeType]::Absolute, 980)) | Out-Null
     $card.RowStyles.Add([System.Windows.Forms.RowStyle]::new([System.Windows.Forms.SizeType]::Absolute, 58)) | Out-Null
     $card.RowStyles.Add([System.Windows.Forms.RowStyle]::new([System.Windows.Forms.SizeType]::Absolute, 58)) | Out-Null
     $card.RowStyles.Add([System.Windows.Forms.RowStyle]::new([System.Windows.Forms.SizeType]::Absolute, 58)) | Out-Null
-    $card.RowStyles.Add([System.Windows.Forms.RowStyle]::new([System.Windows.Forms.SizeType]::Absolute, 300)) | Out-Null
+    $card.RowStyles.Add([System.Windows.Forms.RowStyle]::new([System.Windows.Forms.SizeType]::Absolute, 86)) | Out-Null
+    $card.RowStyles.Add([System.Windows.Forms.RowStyle]::new([System.Windows.Forms.SizeType]::Absolute, 286)) | Out-Null
     $card.RowStyles.Add([System.Windows.Forms.RowStyle]::new([System.Windows.Forms.SizeType]::Absolute, 44)) | Out-Null
     $card.RowStyles.Add([System.Windows.Forms.RowStyle]::new([System.Windows.Forms.SizeType]::Absolute, 0)) | Out-Null
     $card.Add_SizeChanged({
@@ -3696,6 +3747,31 @@ function Show-AiSettingsDialog {
     $card.Controls.Add($modelLabel, 0, 2)
     $card.Controls.Add($modelResult.Container, 1, 2)
 
+    # 联网搜索总开关：只影响普通聊天主请求；识屏/动作/翻译/记忆等后台请求不会带上搜索工具。
+    $webSearchPanel = [System.Windows.Forms.Panel]::new()
+    $webSearchPanel.Dock = [System.Windows.Forms.DockStyle]::Fill
+    $webSearchPanel.BackColor = $card.BackColor
+    $webSearchPanel.Margin = [System.Windows.Forms.Padding]::new(0, 4, 0, 4)
+    $webSearchCheck = New-ToggleSwitch -Text "允许联网搜索（DeepSeek 官方）" -Checked $script:WebSearchEnabled -OnToggle {
+        param([bool]$checked)
+        $ui = $script:SettingsUi
+        if ($null -eq $ui -or $null -eq $ui.WebSearchStateLabel) { return }
+        $ui.WebSearchStateLabel.Text = Get-WebSearchStateText -Enabled $checked
+        $ui.WebSearchStateLabel.ForeColor = $(if ($checked) { $script:Theme.GreenBright } else { $script:Theme.TextFaint })
+    }
+    $webSearchCheck.Location = [System.Drawing.Point]::new(0, 6)
+    $webSearchCheck.Width = 330
+    $webSearchStateLabel = New-Label (Get-WebSearchStateText -Enabled $script:WebSearchEnabled)
+    $webSearchStateLabel.Location = [System.Drawing.Point]::new(340, 10)
+    $webSearchStateLabel.ForeColor = $(if ($script:WebSearchEnabled) { $script:Theme.GreenBright } else { $script:Theme.TextFaint })
+    $webSearchHint = New-Label "只在普通聊天中按需联网；识屏、动作、翻译等后台请求不会联网。每天最多 $($script:WebSearchDailyLimit) 次；聊天里说「别搜」可跳过当次。"
+    $webSearchHint.Location = [System.Drawing.Point]::new(0, 42)
+    $webSearchHint.ForeColor = $script:Theme.TextFaint
+    $webSearchHint.Font = [System.Drawing.Font]::new("Microsoft YaHei UI", 8)
+    $webSearchPanel.Controls.AddRange(@($webSearchCheck, $webSearchStateLabel, $webSearchHint))
+    $card.Controls.Add($webSearchPanel, 0, 3)
+    $card.SetColumnSpan($webSearchPanel, 2)
+
     $personaLabel = New-Label "角色设定"
     $personaLabel.AutoSize = $false
     $personaLabel.Dock = [System.Windows.Forms.DockStyle]::Fill
@@ -3704,15 +3780,15 @@ function Show-AiSettingsDialog {
     $personaBox = $personaResult.TextBox
     $personaResult.Container.Dock = [System.Windows.Forms.DockStyle]::Fill
     $personaResult.Container.Margin = [System.Windows.Forms.Padding]::new(0, 8, 0, 8)
-    $card.Controls.Add($personaLabel, 0, 3)
-    $card.Controls.Add($personaResult.Container, 1, 3)
+    $card.Controls.Add($personaLabel, 0, 4)
+    $card.Controls.Add($personaResult.Container, 1, 4)
 
     $hintLabel = New-Label "角色设定会随每次对话和情境发言一起发送给 AI。这里只写性格、语气与说话方式；连接信息在上方填写。"
     $hintLabel.AutoSize = $false
     $hintLabel.Dock = [System.Windows.Forms.DockStyle]::Fill
     $hintLabel.TextAlign = [System.Drawing.ContentAlignment]::MiddleLeft
     $hintLabel.ForeColor = [System.Drawing.Color]::FromArgb(167, 158, 139)
-    $card.Controls.Add($hintLabel, 0, 4)
+    $card.Controls.Add($hintLabel, 0, 5)
     $card.SetColumnSpan($hintLabel, 2)
 
     $pageHost = [System.Windows.Forms.Panel]::new()
@@ -3749,12 +3825,12 @@ function Show-AiSettingsDialog {
         param([bool]$checked)
         $ui = $script:SettingsUi
         if ($null -eq $ui -or $null -eq $ui.IdleSpeechStateLabel) { return }
-        $ui.IdleSpeechStateLabel.Text = if ($checked) { "开启 · 隔一阵会主动找你搭话（由 AI 生成）" } else { "关闭 · 只在你找她时说话" }
+        $ui.IdleSpeechStateLabel.Text = if ($checked) { "开启 · 连续 3 次识屏画面没变时主动搭话（由 AI 生成；23:00–08:00 静默）" } else { "关闭 · 不会因画面久未变化搭话；识屏聊天仍可独立工作" }
         $ui.IdleSpeechStateLabel.ForeColor = $(if ($checked) { $script:Theme.GreenBright } else { $script:Theme.TextFaint })
     }
     $idleSpeechCheck.Location = [System.Drawing.Point]::new(24, 116)
-    $idleSpeechCheck.Width = 360
-    $idleSpeechStateLabel = New-Label $(if ($script:IdleSpeechEnabled) { "开启 · 隔一阵会主动找你搭话（由 AI 生成）" } else { "关闭 · 只在你找她时说话" })
+    $idleSpeechCheck.Width = 400
+    $idleSpeechStateLabel = New-Label $(if ($script:IdleSpeechEnabled) { "开启 · 连续 3 次识屏画面没变时主动搭话（由 AI 生成；23:00–08:00 静默）" } else { "关闭 · 不会因画面久未变化搭话；识屏聊天仍可独立工作" })
     $idleSpeechStateLabel.Location = [System.Drawing.Point]::new(24, 144)
     $idleSpeechStateLabel.ForeColor = $(if ($script:IdleSpeechEnabled) { $script:Theme.GreenBright } else { $script:Theme.TextFaint })
 
@@ -3844,7 +3920,7 @@ function Show-AiSettingsDialog {
 
     # ===== 第 4 页：记忆与识屏 =====
     $memoryPage = New-SettingsPagePanel
-    $memoryPage.AutoScrollMinSize = [System.Drawing.Size]::new(0, 600)
+    $memoryPage.AutoScrollMinSize = [System.Drawing.Size]::new(0, 680)
 
     $memoryTitle = New-SettingsSectionTitle "长期记忆 · 用户画像"
     $memoryTitle.Location = [System.Drawing.Point]::new(24, 18)
@@ -3871,12 +3947,12 @@ function Show-AiSettingsDialog {
         param([bool]$checked)
         $ui = $script:SettingsUi
         if ($null -eq $ui -or $null -eq $ui.ScreenStateLabel) { return }
-        $ui.ScreenStateLabel.Text = if ($checked) { "开启 · 只在发现真正有意思的点时主动搭话；23:00–08:00 静默" } else { "关闭 · 不读取屏幕、不主动搭话" }
+        $ui.ScreenStateLabel.Text = if ($checked) { "开启 · 发现真正有意思的点才主动搭话；23:00–08:00 静默" } else { "关闭 · 不因屏幕内容有意思而搭话（空闲聊天仍可能为判断画面变化而识屏）" }
         $ui.ScreenStateLabel.ForeColor = $(if ($checked) { $script:Theme.GreenBright } else { $script:Theme.TextFaint })
     }
     $screenCheck.Location = [System.Drawing.Point]::new(24, 284)
     $screenCheck.Width = 400
-    $screenStateLabel = New-Label $(if ($script:ScreenAwarenessEnabled) { "开启 · 只在发现真正有意思的点时主动搭话；23:00–08:00 静默" } else { "关闭 · 不读取屏幕、不主动搭话" })
+    $screenStateLabel = New-Label $(if ($script:ScreenAwarenessEnabled) { "开启 · 发现真正有意思的点才主动搭话；23:00–08:00 静默" } else { "关闭 · 不因屏幕内容有意思而搭话（空闲聊天仍可能为判断画面变化而识屏）" })
     $screenStateLabel.Location = [System.Drawing.Point]::new(24, 314)
     $screenStateLabel.ForeColor = $(if ($script:ScreenAwarenessEnabled) { $script:Theme.GreenBright } else { $script:Theme.TextFaint })
 
@@ -3906,7 +3982,7 @@ function Show-AiSettingsDialog {
     $screenCooldownUnit.Location = [System.Drawing.Point]::new(238, 406)
     $screenCooldownUnit.ForeColor = $script:Theme.TextDim
 
-    $screenNote = New-SettingsNote -Text ("只截当前前台窗口，用 Windows 自带 OCR 在本地识字；不保存截图、不保存 OCR 原文。只有画面文字发生变化、且没到冷却上限时，才把一小段文字交给 AI 判断是否值得聊；只有有意思才生成台词。`r`n密码管理器、聊天/邮箱、登录/支付/网银、浏览器无痕窗口等会自动跳过；23:00–08:00 不主动搭话。`r`n注意：开启后，少量屏幕文字会发送给你配置的 AI 服务（只用于这次兴趣判断，不写入聊天记录）；不开启时完全不会读取屏幕。") -Width 820 -Height 118
+    $screenNote = New-SettingsNote -Text ("只要「识屏主动聊天」或「空闲时主动说话」任一开启，就会按间隔只截当前前台窗口，用 Windows 自带 OCR 在本地识字；不保存截图、不保存 OCR 原文。`r`n识屏主动聊天：只有画面文字发生变化、且没到冷却/每日上限时，才把一小段文字交给 AI 判断是否值得聊；有意思才主动开口。空闲时主动说话：连续 3 次识屏都看到同一画面时主动找你聊天，不把画面交给 AI 判断兴趣。两个开关互不影响。`r`n密码管理器、聊天/邮箱、登录/支付/网银、浏览器无痕窗口等会自动跳过；23:00–08:00 不主动搭话。`r`n注意：仅在开启「识屏主动聊天」时，少量屏幕文字会发送给 AI 服务做兴趣判断（不写入聊天记录）；两个开关都关闭时完全不会读取屏幕。") -Width 820 -Height 190
     $screenNote.Location = [System.Drawing.Point]::new(24, 452)
 
     $memoryPage.Controls.AddRange(@(
@@ -4055,6 +4131,8 @@ function Show-AiSettingsDialog {
         KeyBox = $keyBox
         ModelBox = $modelBox
         PersonaBox = $personaBox
+        WebSearchCheck = $webSearchCheck
+        WebSearchStateLabel = $webSearchStateLabel
         AutoWalkCheck = $autoWalkCheck
         AutoWalkStateLabel = $autoWalkStateLabel
         IdleSpeechCheck = $idleSpeechCheck
@@ -4208,6 +4286,8 @@ function Show-AiSettingsDialog {
             $script:ScreenAwarenessCooldownMinutes = $screenCooldownMinutes
             $screenAwareItem.Checked = $script:ScreenAwarenessEnabled
             Restart-ScreenAwarenessFromSettings -ResetSchedule $true
+            $script:WebSearchEnabled = [bool]$ui.WebSearchCheck.Tag.Checked
+            $webSearchItem.Checked = $script:WebSearchEnabled
             $wasVoiceEnabled = [bool]$script:VoiceEnabled
             $script:VoiceEnabled = [bool]$ui.VoiceCheck.Tag.Checked
             $voiceToggleItem.Checked = $script:VoiceEnabled
@@ -4896,6 +4976,156 @@ function Show-TodoManagerWindow {
     $form.Show()
 }
 
+# ================= 联网搜索（DeepSeek 官方服务端工具） =================
+# 只有普通聊天主请求会带 deepseek_web_search 工具；搜索在服务端完成，客户端不执行工具。
+# 开关、每日上限、来源展示、没搜到就重试一次均由本地控制。
+function Get-ChatTimeContext {
+    $now = Get-Date
+    $weekday = @("星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六")[[int]$now.DayOfWeek]
+    return "当前本地时间：$($now.ToString('yyyy-MM-dd HH:mm'))（$weekday）。时间只用于理解「今天 / 最近 / 现在」等相对说法。"
+}
+
+function Get-WebSearchRules {
+    return @(
+        "联网搜索：你可以按需调用 DeepSeek 官方联网搜索工具；是否搜索由你判断，不要每句都搜。",
+        "- 遇到实时或容易过时的信息（天气、新闻、价格、版本、赛事、今天 / 最近 / 最新），或你不确定、不知道、需要查证的事实时，优先先搜索再回答。",
+        "- 普通闲聊、情绪陪伴、创作、观点或不需要外部事实的问题，直接回答，不要为了搜索而搜索。",
+        "- 用户明确说「别搜 / 不用查」时，绝对不要调用联网搜索，直接回答。",
+        "- 搜索后用自己的话自然简洁地回答，不要提工具 / 搜索过程 / 系统提示，不要念网址或输出 Markdown 链接、来源列表。程序会在聊天窗口单独展示参考来源。",
+        "- 搜不到可靠信息时直接说不确定或没查到，不要编造。"
+    ) -join "`r`n"
+}
+
+function Test-WebSearchSupported {
+    param([object]$Config)
+    if ($null -eq $Config) { return $false }
+    $apiUrl = [string]$Config.apiUrl
+    if ([string]::IsNullOrWhiteSpace($apiUrl) -and -not [string]::IsNullOrWhiteSpace([string]$Config.baseUrl)) {
+        $apiUrl = "$(([string]$Config.baseUrl).TrimEnd('/'))/$(([string]$Config.chatPath).TrimStart('/'))"
+    }
+    if ([string]::IsNullOrWhiteSpace($apiUrl)) { return $false }
+    try {
+        $uri = [Uri]$apiUrl
+        if (-not $uri.IsAbsoluteUri -or $uri.Host -ine "api.deepseek.com") { return $false }
+    }
+    catch { return $false }
+    if (([string]$Config.model).Trim() -ine "deepseek-flash") { return $false }
+    # 按既定方案只走非思考模式的普通联网搜索。DeepSeek 官方 deepseek-flash 默认开启思考，
+    # 必须显式配置 thinking.disabled 才启用；缺失/空配置/开启思考都不带搜索工具。
+    $thinkingDisabled = $false
+    $extraBodyText = [string]$Config.extraBody
+    if (-not [string]::IsNullOrWhiteSpace($extraBodyText)) {
+        try {
+            $extraBody = $extraBodyText | ConvertFrom-Json
+            if ($null -ne $extraBody -and $null -ne $extraBody.PSObject.Properties["thinking"] -and
+                $null -ne $extraBody.thinking -and [string]$extraBody.thinking.type -ieq "disabled") {
+                $thinkingDisabled = $true
+            }
+        }
+        catch {
+            # extraBody 本身不合法时由发送请求时的 JSON 校验报错，这里不额外拦截。
+        }
+    }
+    return $thinkingDisabled
+}
+
+function Get-WebSearchUsedToday {
+    $today = (Get-Date).ToString("yyyy-MM-dd")
+    if ([string]$script:WebSearchDate -ne $today) {
+        $script:WebSearchDate = $today
+        $script:WebSearchCount = 0
+    }
+    return [Math]::Max(0, [int]$script:WebSearchCount)
+}
+
+function Get-WebSearchRequestPlan {
+    param([object]$Config, [string]$Text)
+    $suppressed = Test-WebSearchSuppressedByUser -Text $Text
+    $supported = Test-WebSearchSupported -Config $Config
+    $limitReached = $false
+    $tools = @()
+    if ([bool]$script:WebSearchEnabled -and $supported -and -not $suppressed) {
+        if ((Get-WebSearchUsedToday) -lt [int]$script:WebSearchDailyLimit) {
+            $tools = @([pscustomobject]@{ type = "deepseek_web_search" })
+        }
+        else {
+            $limitReached = $true
+        }
+    }
+    return [pscustomobject]@{
+        Tools = $tools
+        Suppressed = $suppressed
+        Supported = $supported
+        Enabled = [bool]$script:WebSearchEnabled
+        LimitReached = $limitReached
+    }
+}
+
+function Add-WebSearchUsage {
+    param([int]$Count = 0)
+    if ($Count -le 0) { return }
+    [void](Get-WebSearchUsedToday)
+    $script:WebSearchCount = [Math]::Min(100000, [int]$script:WebSearchCount + $Count)
+    try { Save-Settings } catch { }
+}
+
+function Get-WebSearchStateText {
+    param([bool]$Enabled, [object]$Config = $null)
+    if (-not $Enabled) { return "关闭 · 不联网搜索，按模型已有知识回答" }
+    if ($null -eq $Config) { $Config = Load-AiConfig }
+    if (-not (Test-WebSearchSupported -Config $Config)) {
+        return "开启 · 仅 DeepSeek 官方 deepseek-flash 支持；当前配置会跳过联网"
+    }
+    $used = Get-WebSearchUsedToday
+    return "开启 · 普通聊天按需联网（今日已搜 $used/$($script:WebSearchDailyLimit) 次）"
+}
+
+function Test-WebSearchSuppressedByUser {
+    param([string]$Text)
+    $normalized = ([string]$Text -replace '\s+', '').ToLowerInvariant()
+    if ([string]::IsNullOrWhiteSpace($normalized)) { return $false }
+    # 排除“特别搜 / 区别搜索 / 分类搜索 / 级别搜索”等词中的“别”，避免误伤普通聊天。
+    if ($normalized -match '((?<![特区分类级性告个])别|不要|不用|不需要|先别|暂时别|今天别|请别|禁止|停止)(联网|搜索|搜|上网|查一下|查一查|查询|查)') { return $true }
+    if ($normalized -match '(不|不要|不用)(联网|搜索)') { return $true }
+    if ($normalized -match "(don'?t|do not|no|stop)\s*(web\s*)?(search|searching|browse)") { return $true }
+    return $false
+}
+
+function Test-WebSearchUncertainReply {
+    param([string]$Reply, [string]$UserText)
+    $clean = ([string]$Reply -replace '\s+', '')
+    if ([string]::IsNullOrWhiteSpace($clean)) { return $false }
+    # 明确的“知识缺口”说法：没搜却这样说时，自动带着搜索工具再问一次。
+    if ($clean -match '没听过|没听说过|查不到|搜不到|没查到|无从得知|无法得知|没有(?:相关|可靠)?的?(?:信息|资料|数据)|找不到(?:相关|可靠)?的?(?:信息|资料|数据)') { return $true }
+    $asksFact = ([string]$UserText -match '(\?|？|吗|呢|什么|啥|怎么|如何|为什么|哪|谁|多少|几[个号点月年]|是不是|有没有|能不能|可不可以|最近|现在|今天|最新|天气|新闻|消息|价格|版本|更新|发布|赛况|比分|排名)')
+    if ($asksFact -and $clean -match '不知道|不太清楚|不清楚|不太了解|不了解|不晓得|不确定|不太确定|无法确定|无法确认|没法确定') { return $true }
+    return $false
+}
+
+function Test-WebSearchRealtimeQuery {
+    param([string]$Text)
+    $clean = [string]$Text
+    if ([string]::IsNullOrWhiteSpace($clean)) { return $false }
+    # 纯时间/日期/星期问题不需要联网搜索（当前时间已由 system 提供），避免白重试。
+    if ($clean -match '(?:现在)?几点|星期几|周几|几号|几月几(?:号|日)|今天.*(?:星期几|周几|几号)|明天.*(?:星期几|周几|几号)') { return $false }
+    $asksForInfo = ($clean -match '(\?|？|吗|呢|什么|啥|怎么|如何|为什么|哪|谁|多少|几|是不是|有没有|能不能|可不可以|帮我查|查一下|搜一下|搜搜|告诉我)')
+    if (-not $asksForInfo) { return $false }
+    return ($clean -match '(天气|气温|温度|下雨|下雪|台风|空气质量|雾霾|新闻|头条|热搜|最新|股价|汇率|金价|油价|票价|房价|价格|多少钱|比分|赛果|赛况|排名|冠军|赛事|版本|更新|发布|上市|开售|票房|行情)')
+}
+
+function Test-WebSearchRetryNeeded {
+    param([object]$Context, [string]$ReplyText)
+    if ($null -eq $Context) { return $false }
+    if (-not [bool]$Context.SearchActive) { return $false }
+    if ([bool]$Context.SearchRetryAttempted) { return $false }
+    if ([int]$Context.ResponseSearchCount -gt 0) { return $false }
+    if ([string]::IsNullOrWhiteSpace([string]$Context.UserText)) { return $false }
+    if (Test-WebSearchUncertainReply -Reply $ReplyText -UserText ([string]$Context.UserText)) { return $true }
+    # 实时/易过时的问题（天气、新闻、版本等）没联网就直接给了肯定回答：自动搜索重试，
+    # 避免把模型凭记忆猜的天气/新闻当成事实。普通闲聊不在此列。
+    return (Test-WebSearchRealtimeQuery -Text ([string]$Context.UserText))
+}
+
 function Get-ChatRuntime {
     $pythonExe = [string]$script:RuntimePython
     $helperPath = [string]$script:ChatHelperPath
@@ -4918,7 +5148,8 @@ function New-ChatApiPayload {
     param(
         [object]$Config,
         [string]$ApiKey,
-        [object[]]$Messages
+        [object[]]$Messages,
+        [object[]]$Tools = @()
     )
 
     $apiUrl = [string]$Config.apiUrl
@@ -4939,8 +5170,11 @@ function New-ChatApiPayload {
     foreach ($property in $extraBody.PSObject.Properties) {
         $body[$property.Name] = $property.Value
     }
-
-    return [ordered]@{
+    # 工具只允许由调用方通过顶层 -Tools 显式传入，绝不从 extraBody 透传（后台请求一律不带）。
+    foreach ($toolKey in @("tools", "tool_choice")) {
+        if ($body.Contains($toolKey)) { $body.Remove($toolKey) }
+    }
+    $payload = [ordered]@{
         apiUrl = $apiUrl
         apiKey = $ApiKey
         model = [string]$Config.model
@@ -4949,7 +5183,11 @@ function New-ChatApiPayload {
         timeoutSeconds = [int]$Config.timeoutSeconds
         extraHeaders = $headers
         extraBody = $body
-    } | ConvertTo-Json -Depth 30
+    }
+    if ($null -ne $Tools -and @($Tools).Count -gt 0) {
+        $payload["tools"] = @($Tools)
+    }
+    return $payload | ConvertTo-Json -Depth 30
 }
 
 function Invoke-ChatApi {
@@ -5049,7 +5287,8 @@ function ConvertFrom-BilingualReply {
 function Append-ChatLine {
     param(
         [string]$Speaker,
-        [string]$Text
+        [string]$Text,
+        [object[]]$Sources = @()
     )
 
     if ($null -eq $script:ChatHistoryBox) {
@@ -5067,6 +5306,23 @@ function Append-ChatLine {
     $script:ChatHistoryBox.SelectionColor = [System.Drawing.Color]::FromArgb(241, 236, 224)
     $script:ChatHistoryBox.SelectionFont = [System.Drawing.Font]::new("Microsoft YaHei UI", 10)
     $script:ChatHistoryBox.AppendText("$Text`r`n")
+    # 参考来源只显示在聊天窗口；不进入气泡、语音或 chat-history.json。
+    if ($null -ne $Sources -and @($Sources).Count -gt 0) {
+        $script:ChatHistoryBox.SelectionColor = [System.Drawing.Color]::FromArgb(156, 148, 128)
+        $script:ChatHistoryBox.SelectionFont = [System.Drawing.Font]::new("Microsoft YaHei UI", 8.5)
+        $script:ChatHistoryBox.AppendText("参考来源：`r`n")
+        $sourceIndex = 1
+        foreach ($source in @($Sources | Select-Object -First 5)) {
+            $sourceTitle = [string]$source.title
+            $sourceUrl = [string]$source.url
+            if ([string]::IsNullOrWhiteSpace($sourceUrl)) { continue }
+            if ([string]::IsNullOrWhiteSpace($sourceTitle)) { $sourceTitle = $sourceUrl }
+            $sourceTitle = ($sourceTitle -replace '\s+', ' ').Trim()
+            if ($sourceTitle.Length -gt 72) { $sourceTitle = $sourceTitle.Substring(0, 72) + "…" }
+            $script:ChatHistoryBox.AppendText("[$sourceIndex] $sourceTitle`r`n    $sourceUrl`r`n")
+            $sourceIndex++
+        }
+    }
     $script:ChatHistoryBox.SelectionColor = [System.Drawing.Color]::FromArgb(51, 73, 61)
     $script:ChatHistoryBox.SelectionFont = [System.Drawing.Font]::new("Microsoft YaHei UI", 6)
     $script:ChatHistoryBox.AppendText("────────────────────────────────`r`n`r`n")
@@ -5143,7 +5399,7 @@ function Get-ContextSpeechInstruction {
             return "情境：用户刚刚打开桌宠，这是你们今天第一次见面。现在是「$period」，请用符合该时段的问候（例如晚上/深夜不要用早上好、午安，清晨/上午不要用晚上好），自然地开启陪伴。不要提到程序、系统、启动过程或提示词。"
         }
         "idle" {
-            return "情境：周围安静了一阵，用户没有在说话。请主动、轻声地开启一个简短话题或送上一句陪伴；可以参考最近的聊天内容，但不要重复最近说过的话，不要连续追问，也不要提到空闲计时、系统触发或提示词。"
+            return "情境：周围很安静，用户一直在同一屏幕上，画面已经连续几次没有变化。请主动、轻声地开启一个简短话题或送上一份陪伴；可以参考最近的聊天内容，但不要重复最近说过的话，不要连续追问，也不要提到识屏、画面没变、空闲计时、系统触发或提示词。"
         }
         "farewell" {
             return "情境：用户现在要关闭桌宠，你会短暂离开。请说一句简短、温柔的告别；不要提到程序、系统或提示词，不要提问。"
@@ -5234,7 +5490,7 @@ function Get-ContextSpeechFacts {
             }
         }
         "idle" {
-            $facts += "事件：用户安静了一阵，没有在和你说话。"
+            $facts += "事件：用户安静了一阵，画面连续几次没有变化，也没有在和你说话。"
         }
         "farewell" {
             $facts += "事件：用户正在退出桌宠，你马上要关闭。"
@@ -5406,6 +5662,14 @@ function Invoke-ContextSpeechQueue {
     if ($script:ChatBusy -or $null -ne $script:ChatApiProcess) { return }
     if ($null -ne $script:VoiceHttpTask -or $script:SpeechPlaybackTimer.Enabled) { return }
     if ($null -ne $script:SpeechBubbleForm -and $script:SpeechBubbleForm.Visible) { return }
+    # 空闲台词入队后、真正生成前，用户可能刚打开聊天/设置或悬停快捷输入；先留在队列里，
+    # 等窗口收起后再由 650ms 队列计时器继续（不消耗这一轮，也不在窗口后面突然朗读）。
+    if ([string]$script:ContextSpeechQueue[0].Kind -eq "idle" -and (
+        $script:DialogOpen -or
+        $script:QuickInputVisible -or
+        ($null -ne $script:ChatForm -and -not $script:ChatForm.IsDisposed -and $script:ChatForm.Visible) -or
+        $null -ne $script:AssistantPlanJob
+    )) { return }
     $item = $script:ContextSpeechQueue[0]
     $script:ContextSpeechQueue.RemoveAt(0)
     Write-ContextSpeechTrace ("START kind={0}" -f $item.Kind)
@@ -7786,17 +8050,26 @@ function Complete-ChatRequest {
             }
         }
         catch { Write-MemoryTrace ("REQUEST_ERROR " + $_.Exception.Message) }
+        $chatSources = @()
+        if ($context.PSObject.Properties.Name -contains "ResponseSources") {
+            $chatSources = @($context.ResponseSources | Where-Object {
+                $null -ne $_ -and -not [string]::IsNullOrWhiteSpace([string]$_.url)
+            })
+        }
+        $script:LastChatSources = @($chatSources)
         if ($speechMode -eq "zh") {
-            Append-ChatLine -Speaker $script:PetName -Text $Bilingual.zh
+            Append-ChatLine -Speaker $script:PetName -Text $Bilingual.zh -Sources $chatSources
         }
         else {
-            Append-ChatLine -Speaker (Get-PetText "ui.speakerZh") -Text $Bilingual.zh
-            if (-not [string]::IsNullOrWhiteSpace($Bilingual.en)) {
-                Append-ChatLine -Speaker (Get-PetText "ui.speakerEn") -Text $Bilingual.en
+            $hasForeignLine = -not [string]::IsNullOrWhiteSpace($Bilingual.en)
+            Append-ChatLine -Speaker (Get-PetText "ui.speakerZh") -Text $Bilingual.zh -Sources $(if ($hasForeignLine) { @() } else { $chatSources })
+            if ($hasForeignLine) {
+                Append-ChatLine -Speaker (Get-PetText "ui.speakerEn") -Text $Bilingual.en -Sources $chatSources
             }
         }
         if ($null -ne $script:ChatStatusLabel -and -not $script:ChatStatusLabel.IsDisposed) {
-            $script:ChatStatusLabel.Text = "回答完成"
+            $searchCount = if ($context.PSObject.Properties.Name -contains "ResponseSearchCount") { [int]$context.ResponseSearchCount } else { 0 }
+            $script:ChatStatusLabel.Text = if ($searchCount -gt 0) { "回答完成 · 已联网搜索" } else { "回答完成" }
         }
     }
 
@@ -8019,9 +8292,65 @@ function Continue-ChatApiReply {
     # 先从回复里拆出动作标记（AI 根据动作库自主选择；不合法则忽略），
     # 再把干净的台词交给双语解析，保证动作标记不会进入气泡、语音或历史。
     $parsedReply = Split-ReplyActionDirective -Reply $Reply
-    $context.ActionId = Resolve-ActionId -Value $parsedReply.Action -Refresh
-    $context.Bilingual = ConvertFrom-BilingualReply -Reply $parsedReply.Text
+    $parsedActionId = Resolve-ActionId -Value $parsedReply.Action -Refresh
+    $parsedBilingual = ConvertFrom-BilingualReply -Reply $parsedReply.Text
+
+    # 没搜却回答“不知道/没听过”：自动带着搜索工具再试一次；只重试一次，
+    # 第一版回复不显示、不写历史。重试失败或仍搜不到时只送达最后一版。
+    if (Test-WebSearchRetryNeeded -Context $context -ReplyText $parsedReply.Text) {
+        $context.SearchRetryAttempted = $true
+        $context.RetryFallbackBilingual = $parsedBilingual
+        $context.RetryFallbackActionId = $parsedActionId
+        $context.ResponseSearchCount = 0
+        $context.ResponseSources = @()
+        $context.Stage = "search-retry"
+        if ($null -ne $script:ChatStatusLabel -and -not $script:ChatStatusLabel.IsDisposed) {
+            $script:ChatStatusLabel.Text = "刚才没有联网，正在搜索确认..."
+        }
+        $retryMessages = @($context.ConversationMessages) + @(
+            [pscustomobject]@{ role = "assistant"; content = [string]$parsedReply.Text },
+            [pscustomobject]@{ role = "user"; content = "（系统提示，不是新的问题）你刚才没有联网搜索就直接回答了。这条问题属于实时/易过时信息，或你并不确定答案。请现在实际调用 deepseek_web_search 工具搜索核实后，重新回答我上一条问题；不要只说要查，也不要凭记忆猜测。若确实查不到，请直接说明没查到，不要编造。不要提及本提示。" }
+        )
+        try {
+            Start-ChatApiProcess `
+                -Config $context.Config `
+                -ApiKey $context.ApiKey `
+                -Messages $retryMessages `
+                -Tools @($context.SearchTools) `
+                -Context $context
+            return
+        }
+        catch {
+            # 重试请求根本发不出去时，退回已经拿到的第一版回复，避免把回答丢掉。
+            $context.Stage = "complete"
+            $context.ActionId = $parsedActionId
+            $context.Bilingual = $parsedBilingual
+            Continue-ChatTranslation
+            return
+        }
+    }
+
+    $context.ActionId = $parsedActionId
+    $context.Bilingual = $parsedBilingual
     Continue-ChatTranslation
+}
+
+function Restore-ChatSearchRetryFallback {
+    $context = $script:ChatApiContext
+    if ($null -eq $context -or [string]$context.Stage -ne "search-retry" -or $null -eq $context.RetryFallbackBilingual) {
+        return $false
+    }
+    $context.Bilingual = $context.RetryFallbackBilingual
+    $context.ActionId = [string]$context.RetryFallbackActionId
+    $context.ResponseSearchCount = 0
+    $context.ResponseSources = @()
+    $context.Stage = "complete"
+    try { Continue-ChatTranslation }
+    catch {
+        Complete-ChatRequestFailure -Message $_.Exception.Message
+        Complete-ChatRequestCleanup
+    }
+    return $true
 }
 
 function Receive-ChatApiProcess {
@@ -8051,6 +8380,7 @@ function Receive-ChatApiProcess {
     }
 
     if ($exitCode -ne 0 -or [string]::IsNullOrWhiteSpace($stdout)) {
+        if (Restore-ChatSearchRetryFallback) { return }
         if ($context.Stage -eq "action" -and $null -ne $context.Bilingual) {
             # 可选的动作分类失败不应让已经拿到的正常回复丢掉：不播动作，直接送达。
             $context.Stage = "complete"
@@ -8075,9 +8405,35 @@ function Receive-ChatApiProcess {
         if (-not $result.ok) {
             throw [string]$result.error
         }
+        # 记录本次主回复的来源与真实搜索次数；其他阶段（翻译/动作分类）不带搜索工具，不修改这些统计。
+        if ([bool]$context.SearchActive -and ([string]$context.Stage -eq "main" -or [string]$context.Stage -eq "search-retry")) {
+            $chatSources = @()
+            if ($result.PSObject.Properties.Name -contains "sources") {
+                foreach ($source in @($result.sources)) {
+                    if ($null -eq $source) { continue }
+                    $sourceUrl = [string]$source.url
+                    if ([string]::IsNullOrWhiteSpace($sourceUrl)) { continue }
+                    $sourceTitle = [string]$source.title
+                    if ([string]::IsNullOrWhiteSpace($sourceTitle)) { $sourceTitle = $sourceUrl }
+                    $chatSources += [pscustomobject]@{ title = $sourceTitle; url = $sourceUrl }
+                }
+            }
+            $searchCount = 0
+            if ($result.PSObject.Properties.Name -contains "searchCount") {
+                [void][int]::TryParse([string]$result.searchCount, [ref]$searchCount)
+            }
+            $searchCount = [Math]::Max(0, $searchCount)
+            $context.ResponseSearchCount = $searchCount
+            $context.ResponseSources = @($chatSources)
+            if ($searchCount -gt 0) {
+                $context.SearchUsed = [int]$context.SearchUsed + $searchCount
+                Add-WebSearchUsage -Count $searchCount
+            }
+        }
         Continue-ChatApiReply -Reply ([string]$result.content)
     }
     catch {
+        if (Restore-ChatSearchRetryFallback) { return }
         if ($context.Stage -eq "action" -and $null -ne $context.Bilingual) {
             $context.Stage = "complete"
             try { Complete-ChatRequest -Bilingual $context.Bilingual }
@@ -8095,7 +8451,8 @@ function Start-ChatApiProcess {
         [object]$Config,
         [string]$ApiKey,
         [object[]]$Messages,
-        [object]$Context
+        [object]$Context,
+        [object[]]$Tools = @()
     )
 
     if ($null -ne $script:ChatApiProcess -and -not $script:ChatApiProcess.HasExited) {
@@ -8103,7 +8460,33 @@ function Start-ChatApiProcess {
     }
 
     $runtime = Get-ChatRuntime
-    $payload = New-ChatApiPayload -Config $Config -ApiKey $ApiKey -Messages $Messages
+    $payload = New-ChatApiPayload -Config $Config -ApiKey $ApiKey -Messages $Messages -Tools $Tools
+    if (-not [string]::IsNullOrWhiteSpace($env:DIEQI_DEBUG_CHAT_PAYLOAD)) {
+        try {
+            # 仅排查用：写出去掉 Key 的请求结构（含消息片段，文件只写本机临时目录；默认不开启）。
+            $debugPayload = $payload | ConvertFrom-Json
+            $debugMessages = @($debugPayload.messages | ForEach-Object {
+                $debugContent = [string]$_.content
+                [ordered]@{
+                    role = [string]$_.role
+                    length = $debugContent.Length
+                    head = if ($debugContent.Length -gt 140) { $debugContent.Substring(0, 140) } else { $debugContent }
+                    tail = if ($debugContent.Length -gt 240) { $debugContent.Substring($debugContent.Length - 240) } else { $debugContent }
+                }
+            })
+            $debugInfo = [ordered]@{
+                model = [string]$debugPayload.model
+                apiUrl = [string]$debugPayload.apiUrl
+                messageCount = @($debugPayload.messages).Count
+                messages = $debugMessages
+                extraBodyKeys = @($debugPayload.extraBody.PSObject.Properties.Name)
+                tools = if ($null -ne $debugPayload.PSObject.Properties["tools"]) { @($debugPayload.tools) } else { @() }
+                hasTopLevelTools = ($null -ne $debugPayload.PSObject.Properties["tools"])
+            } | ConvertTo-Json -Depth 8
+            [System.IO.File]::AppendAllText([string]$env:DIEQI_DEBUG_CHAT_PAYLOAD, ("---`r`n" + $debugInfo + "`r`n"), [System.Text.UTF8Encoding]::new($false))
+        }
+        catch { }
+    }
     $requestPath = Join-Path $env:TEMP (
         "{0}-chat-{1}-{2}.json" -f $script:TempFilePrefix, $PID, [Guid]::NewGuid().ToString("N")
     )
@@ -8405,6 +8788,12 @@ function Send-ChatText {
         if (Start-AssistantPlan -Text $Text -Source $Source) { return }
     }
 
+    # 联网搜索只在普通聊天主请求里启用；是否真的发起搜索由模型按需决定。
+    $searchPlan = Get-WebSearchRequestPlan -Config $script:AiConfig -Text $Text
+    $searchSuppressed = [bool]$searchPlan.Suppressed
+    $searchLimitReached = [bool]$searchPlan.LimitReached
+    $searchTools = @($searchPlan.Tools)
+
     $script:ChatBusy = $true
     if ($Source -eq "quick") {
         Note-Interaction
@@ -8415,7 +8804,15 @@ function Send-ChatText {
         $script:ChatInputBox.Clear()
     }
     if ($null -ne $script:ChatStatusLabel -and -not $script:ChatStatusLabel.IsDisposed) {
-        $script:ChatStatusLabel.Text = "正在思考..."
+        $script:ChatStatusLabel.Text = if ($searchTools.Count -gt 0) {
+            "正在思考（可按需联网搜索）..."
+        }
+        elseif ($searchLimitReached) {
+            "今日搜索已达上限，正在直接回答..."
+        }
+        else {
+            "正在思考..."
+        }
     }
     [System.Windows.Forms.Application]::DoEvents()
 
@@ -8430,6 +8827,19 @@ function Send-ChatText {
     $history = @($script:ChatHistory | Select-Object -Last $limit | ForEach-Object {
         [pscustomobject]@{ role = $_.role; content = $_.content }
     })
+    # DeepSeek 官方联网搜索：给本轮用户消息附一条仅用于本次请求的提示（不写入聊天历史）。
+    # 实测完整人设 + 两行输出 + 动作标记提示下，模型容易“只说要查”而不真正调用工具；
+    # 这条提示放在用户消息末尾，只是提醒“需要时真的调用”，普通闲聊仍由模型判断不搜。
+    if ($searchTools.Count -gt 0 -and $history.Count -gt 0) {
+        $lastHistoryIndex = $history.Count - 1
+        if ([string]$history[$lastHistoryIndex].role -eq "user") {
+            $searchHint = "`n`n（系统提示：如果这条问题属于实时/易过时信息或你不确定的事实，请先实际调用 deepseek_web_search 工具搜索后再回答；不要只在台词里说要去查。普通闲聊请忽略本提示。最终仍按两行格式输出并选动作，工具调用不占台词行。）"
+            $history[$lastHistoryIndex] = [pscustomobject]@{
+                role = "user"
+                content = ([string]$history[$lastHistoryIndex].content + $searchHint)
+            }
+        }
+    }
     $persona = [string]$script:AiConfig.personaPrompt
     if ([string]::IsNullOrWhiteSpace($persona)) {
         $persona = [string](Get-DefaultAiConfig).personaPrompt
@@ -8437,8 +8847,32 @@ function Send-ChatText {
     # 输出格式（外语两行+括号中文 / 只说中文）由程序按设置内置拼装，角色设定只写人设。
     # 动作库清单每次发送前动态扫描，之后新增的动作会自动纳入 AI 的选择范围。
     $memoryPrompt = Get-MemoryPromptText -ContextText $Text
-    $systemContent = (@($persona.Trim(), $memoryPrompt, (Get-OutputFormatInstruction), (Get-ActionPromptInstruction)) |
-        Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) -join "`r`n`r`n"
+    if ($searchTools.Count -gt 0) {
+        # 搜索规则放在人设/记忆之后、输出格式与动作说明之前：实测更容易促使模型真的调用工具，
+        # 同时最后的输出格式/动作要求仍能约束最终台词。
+        $systemParts = @(
+            $persona.Trim(),
+            $memoryPrompt,
+            (Get-ChatTimeContext),
+            (Get-WebSearchRules),
+            (Get-OutputFormatInstruction),
+            (Get-ActionPromptInstruction)
+        )
+    }
+    else {
+        $systemParts = @(
+            $persona.Trim(),
+            $memoryPrompt,
+            (Get-OutputFormatInstruction),
+            (Get-ActionPromptInstruction),
+            (Get-ChatTimeContext)
+        )
+        if ($searchSuppressed) {
+            $systemParts += "用户本轮明确要求不要联网搜索（别搜 / 不用查）；请直接回答，不要调用联网搜索，也不要提及搜索。"
+        }
+    }
+    $systemContent = (@($systemParts |
+        Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) -join "`r`n`r`n")
     if (-not [string]::IsNullOrWhiteSpace($env:DIEQI_DEBUG_SYSTEM_PROMPT)) {
         try { [System.IO.File]::WriteAllText($env:DIEQI_DEBUG_SYSTEM_PROMPT, $systemContent, [System.Text.UTF8Encoding]::new($false)) } catch { }
     }
@@ -8453,12 +8887,22 @@ function Send-ChatText {
         ActionId = ""
         ActionClassified = $false
         RequestPath = ""
+        ConversationMessages = $messages
+        SearchActive = ($searchTools.Count -gt 0)
+        SearchTools = $searchTools
+        SearchUsed = 0
+        ResponseSearchCount = 0
+        ResponseSources = @()
+        SearchRetryAttempted = $false
+        RetryFallbackBilingual = $null
+        RetryFallbackActionId = ""
     }
     try {
         Start-ChatApiProcess `
             -Config $script:AiConfig `
             -ApiKey $context.ApiKey `
             -Messages $messages `
+            -Tools $searchTools `
             -Context $context
     }
     catch {
@@ -8471,18 +8915,17 @@ function Send-IdleSpeech {
     if ($script:ChatBusy -or -not $script:IdleSpeechEnabled -or
         $null -ne $script:ScreenAwarenessOcrJob -or $null -ne $script:ScreenAwarenessGateJob -or
         $null -ne $script:ContextSpeechJob -or
-        ($null -ne $script:ContextSpeechQueue -and $script:ContextSpeechQueue.Count -gt 0)) {
-        Schedule-NextAutoWalk
+        ($null -ne $script:ContextSpeechQueue -and $script:ContextSpeechQueue.Count -gt 0) -or
+        (Test-ScreenAwarenessBusy)) {
         return $false
     }
 
-    # 空闲主动搭话：由 AI 按当前时间与最近对话临时生成，不再使用预置语音库。
+    # 空闲主动搭话：只由“连续 3 次识屏画面没变”触发（见 screen-awareness.ps1），
+    # 不再按时间/散步排期触发；台词仍由 AI 按当前时间与最近对话临时生成。
     if (-not (Test-ContextSpeechPending -Kind "idle")) {
         Request-ContextSpeech -Kind "idle" -Data @{} | Out-Null
-        # 空闲搭话也进入“刚主动说过话”的共享冷却；识屏检查随后会按冷却先安静下来，
-        # 不会因为识屏定时器刚好到点就紧接着再来一句。
-        $script:ScreenAwarenessLastSpokenAt = Get-Date
     }
+    # 不占用识屏“有趣内容”的冷却/次数：两个功能相互独立，只共用气泡/语音串行队列。
     Schedule-NextAutoWalk
     return $true
 }
@@ -9484,11 +9927,19 @@ $autoWalkItem = New-MenuItem -Text "空闲时自动散步" -Checkable $true -Che
     Save-Settings
     Show-TransientSpeechBubble -Text $(if ($script:AutoWalkEnabled) { "散步已开启，空闲时我会四处走走" } else { "散步已关闭，我会安静待着" })
 }
-$idleSpeechItem = New-MenuItem -Text "空闲时主动说话" -Checkable $true -Checked $true -OnClick {
+$idleSpeechItem = New-MenuItem -Text "空闲时主动说话" -Checkable $true -Checked $false -OnClick {
     $script:IdleSpeechEnabled = $idleSpeechItem.Checked
     Note-Interaction
     Save-Settings
-    Show-TransientSpeechBubble -Text $(if ($script:IdleSpeechEnabled) { "主动说话已开启，我会偶尔和你搭话" } else { "主动说话已关闭，我只在你找我的时候说话" })
+    if (-not $script:IdleSpeechEnabled) {
+        $script:ScreenAwarenessStableIdleTriggered = $false
+    }
+    if ($script:ScreenAwarenessTimer -and -not $script:ScreenAwarenessTimer.Enabled) {
+        if ($script:ScreenAwarenessEnabled -or $script:IdleSpeechEnabled) {
+            Restart-ScreenAwarenessFromSettings -ResetSchedule $true
+        }
+    }
+    Show-TransientSpeechBubble -Text $(if ($script:IdleSpeechEnabled) { "主动说话已开启：连续 3 次识屏画面没变时，我会主动找你搭话" } else { "主动说话已关闭：不会因画面久未变化而搭话；识屏聊天不受影响" })
 }
 $screenAwareItem = New-MenuItem -Text "识屏主动聊天" -Checkable $true -Checked $false -OnClick {
     $script:ScreenAwarenessEnabled = $screenAwareItem.Checked
@@ -9498,8 +9949,25 @@ $screenAwareItem = New-MenuItem -Text "识屏主动聊天" -Checkable $true -Che
     if ($script:ScreenAwarenessEnabled) {
         Show-TransientSpeechBubble -Text "识屏主动聊天已开启：每 $($script:ScreenAwarenessIntervalMinutes) 分钟在本地看一次当前窗口，只在有意思时找你；23:00–08:00 不打扰。"
     }
+    elseif ($script:IdleSpeechEnabled) {
+        Show-TransientSpeechBubble -Text "识屏主动聊天已关闭；空闲时主动说话仍会为判断画面变化而读取屏幕。"
+    }
     else {
         Show-TransientSpeechBubble -Text "识屏主动聊天已关闭，不再读取屏幕。"
+    }
+}
+$webSearchItem = New-MenuItem -Text "联网搜索" -Checkable $true -Checked $true -OnClick {
+    $script:WebSearchEnabled = $webSearchItem.Checked
+    Note-Interaction
+    Save-Settings
+    if ($script:WebSearchEnabled -and -not (Test-WebSearchSupported -Config (Load-AiConfig))) {
+        Show-TransientSpeechBubble -Text "联网搜索已开启，但仅 DeepSeek 官方 deepseek-flash 支持；当前配置会自动跳过"
+    }
+    elseif ($script:WebSearchEnabled) {
+        Show-TransientSpeechBubble -Text "联网搜索已开启：普通聊天会按需联网；说「别搜」可跳过当次"
+    }
+    else {
+        Show-TransientSpeechBubble -Text "联网搜索已关闭，不再联网查询"
     }
 }
 $idleActionItem = New-MenuItem -Text "空闲时随机播放动作" -Checkable $true -Checked $true -OnClick {
@@ -9545,6 +10013,7 @@ $contextMenu.Items.Add($walkItem) | Out-Null
 $contextMenu.Items.Add($autoWalkItem) | Out-Null
 $contextMenu.Items.Add($idleSpeechItem) | Out-Null
 $contextMenu.Items.Add($screenAwareItem) | Out-Null
+$contextMenu.Items.Add($webSearchItem) | Out-Null
 $contextMenu.Items.Add($idleActionItem) | Out-Null
 $contextMenu.Items.Add([System.Windows.Forms.ToolStripSeparator]::new()) | Out-Null
 $contextMenu.Items.Add($aiSettingsItem) | Out-Null
@@ -9566,6 +10035,7 @@ $contextMenu.Add_Opening({
     $autoWalkItem.Checked = $script:AutoWalkEnabled
     $idleSpeechItem.Checked = $script:IdleSpeechEnabled
     $screenAwareItem.Checked = $script:ScreenAwarenessEnabled
+    $webSearchItem.Checked = $script:WebSearchEnabled
     $idleActionItem.Checked = $script:IdleActionRandomEnabled
     $topmostItem.Checked = $script:Form.TopMost
     $voiceToggleItem.Checked = $script:VoiceEnabled
@@ -9600,11 +10070,12 @@ $script:MovementTimer.Add_Tick({
 })
 
 $script:AutoWalkTimer.Add_Tick({
-    # 随机动作/AI 动作播放期间不自动散步或插入主动说话，避免走路帧抢走动画。
+    # 这个计时器现在只负责「空闲时自动散步」；空闲聊天改由连续 3 次识屏无变化触发。
+    # 随机动作/AI 动作播放期间不自动散步，避免走路帧抢走动画。
     if ($script:IsTemporaryAction) { return }
-    # 识屏 OCR/门控或任何情境发言正在处理中时，空闲说话/散步先让路，不抢队列、
-    # 不冲掉识屏刚发现的话题。此时不重排下一轮：若随后真的出现了气泡，下面的气泡
-    # 分支会把空闲轮次正常推到 25–35 分钟后；若识屏没开口，空闲到点仍可立即说话。
+    if (-not [bool]$script:AutoWalkEnabled) { return }
+    # 识屏 OCR/门控或任何情境发言正在处理中时，自动散步先让路，不抢队列、
+    # 不冲掉正在生成的话题。
     if (Test-AutoWalkBlockedByOtherSpeech) { return }
     if ($script:ChatBusy -or $script:DialogOpen -or $script:IsWalking -or [DateTime]::UtcNow -lt $script:NextAutoWalkAt) {
         if (($script:ChatBusy -or $script:DialogOpen -or $script:IsWalking) -and [DateTime]::UtcNow -ge $script:NextAutoWalkAt) {
@@ -9618,35 +10089,21 @@ $script:AutoWalkTimer.Add_Tick({
     }
     if ($null -ne $script:SpeechBubbleForm -and $script:SpeechBubbleForm.Visible) {
         if ([string]$script:ActiveBubbleKind -in @("idle", "screen_interest", "opening")) {
-            # 主动发言（空闲/识屏/开场）刚出现：把这一轮空闲让给 ta，25–35 分钟后再来，
-            # 避免识屏刚说完、空闲对话马上又接一句。
+            # 主动发言（空闲/识屏/开场）刚出现：把这一轮自动散步让给 ta，25–35 分钟后再来。
             Schedule-NextAutoWalk
         }
         else {
-            # 普通提示/回复气泡只是暂时遮挡：短等一会儿，气泡消失后就补上空闲搭话，
+            # 普通提示/回复气泡只是暂时遮挡：短等一会儿，气泡消失后就补上散步，
             # 不再因为一次 8 秒提示把整轮推迟 25–35 分钟。
             $shortDelay = [DateTime]::UtcNow.AddSeconds(15)
             if ($script:NextAutoWalkAt -lt $shortDelay) { $script:NextAutoWalkAt = $shortDelay }
         }
         return
     }
-    # 鼠标悬停在桌宠/快捷输入上只是暂时交互，不应直接消耗掉这一轮空闲搭话；
+    # 鼠标悬停在桌宠/快捷输入上只是暂时交互，不应直接消耗掉这一轮自动散步；
     # 到点后先等它消失，移开鼠标就接着说。
     if ($script:QuickInputVisible) { return }
-    if (-not $script:AutoWalkEnabled -and -not $script:IdleSpeechEnabled) {
-        return
-    }
-
-    $speakRoll = $script:Random.NextDouble()
-    if ($script:IdleSpeechEnabled -and (-not $script:AutoWalkEnabled -or $speakRoll -lt 0.42)) {
-        $spoke = Send-IdleSpeech
-        if ($spoke) { return }
-        if (-not $script:AutoWalkEnabled) { Schedule-NextAutoWalk }
-        else { Start-Walking -Automatic $true }
-    }
-    elseif ($script:AutoWalkEnabled) {
-        Start-Walking -Automatic $true
-    }
+    Start-Walking -Automatic $true
 })
 
 $script:HoverTimer.Add_Tick({
@@ -11253,6 +11710,8 @@ if ($ActionSmokeTest) {
         else { $script:ActionTestFailures++; Write-Host "FAIL: $Name $Detail" }
     }
     try {
+        # 新装/无设置时，两个会读取屏幕的主动聊天开关默认都关；已有用户设置里的值会在 Restore-Settings 恢复。
+        & $check "全新启动默认：空闲聊天与识屏主动聊天均关闭" (-not [bool]$script:IdleSpeechEnabled -and -not [bool]$script:ScreenAwarenessEnabled)
         # 动作冒烟测试自己控制开关/间隔/基础动作，先清掉隔离目录里可能残留的 settings.json，
         # 避免上一次测试或运行器清理失败留下的状态让“随机动作/识屏默认值”断言随机失败。
         # 测试模式未指定 -DataDirectory 时也只会写入自动分配的临时目录，不会碰正式设置。
@@ -11356,8 +11815,8 @@ if ($ActionSmokeTest) {
         Update-IdleActionTimer
         & $check "悬停回归测试后回到微笑" ($script:CurrentActionId -eq "smile" -and -not $script:IsTemporaryAction -and $script:ActionStartSource -eq "") "current=$($script:CurrentActionId)"
 
-        # 空闲主动说话与普通气泡/主动发言气泡的协调：普通提示只短延后；识屏/空闲/开场
-        # 这类主动发言气泡出现时，这一轮空闲搭话让路（25–35 分钟后再说）。
+        # 空闲聊天已改为连续 3 次识屏无变化触发：AutoWalkTimer 不再按时间排空闲搭话。
+        # 这里验证它只负责自动散步，且普通/主动发言气泡仍会正确顺延散步。
         $script:IdleSpeechEnabled = $true
         $script:AutoWalkEnabled = $false
         $script:ContextSpeechQueue.Clear()
@@ -11366,25 +11825,41 @@ if ($ActionSmokeTest) {
         $script:DialogOpen = $false
         $script:QuickInputVisible = $false
         $script:NextAutoWalkAt = [DateTime]::UtcNow.AddSeconds(-1)
-        Show-TransientSpeechBubble -Text "测试提示气泡"
+        Hide-SpeechBubble
         $autoWalkOnTick = $script:AutoWalkTimer.GetType().GetMethod("OnTick", [System.Reflection.BindingFlags]::Instance -bor [System.Reflection.BindingFlags]::NonPublic)
         if ($null -eq $autoWalkOnTick) { throw "找不到 AutoWalkTimer.OnTick，无法验证气泡退让。" }
         $autoWalkOnTick.Invoke($script:AutoWalkTimer, @([EventArgs]::Empty))
+        & $check "AutoWalkTimer 不再按时间触发空闲聊天" (-not $script:IsWalking -and @($script:ContextSpeechQueue | Where-Object { $_.Kind -eq "idle" }).Count -eq 0)
+
+        # 自动散步本身仍按原排期工作：到点开始走，走后不产生空闲台词。
+        $script:AutoWalkEnabled = $true
+        $script:NextAutoWalkAt = [DateTime]::UtcNow.AddSeconds(-1)
+        $autoWalkOnTick.Invoke($script:AutoWalkTimer, @([EventArgs]::Empty))
+        & $check "自动散步开关开启时到点仍会散步" ($script:IsWalking -and $script:IsAutoWalking -and @($script:ContextSpeechQueue).Count -eq 0)
+        Stop-Walking
+        $script:AutoWalkEnabled = $true
+        $script:IdleSpeechEnabled = $true
+
+        # 普通提示气泡只短延后自动散步；气泡消失后补上。
+        $script:NextAutoWalkAt = [DateTime]::UtcNow.AddSeconds(-1)
+        Show-TransientSpeechBubble -Text "测试提示气泡"
+        $autoWalkOnTick.Invoke($script:AutoWalkTimer, @([EventArgs]::Empty))
         $shortRemain = ($script:NextAutoWalkAt - [DateTime]::UtcNow).TotalSeconds
-        & $check "普通提示气泡只短延后，不把空闲搭话整轮推掉" ($shortRemain -gt 9 -and $shortRemain -lt 20 -and @($script:ContextSpeechQueue).Count -eq 0) "remaining=$([math]::Round($shortRemain, 1))s"
+        & $check "普通提示气泡只短延后自动散步" ($shortRemain -gt 9 -and $shortRemain -lt 20 -and -not $script:IsWalking -and @($script:ContextSpeechQueue).Count -eq 0) "remaining=$([math]::Round($shortRemain, 1))s"
         Hide-SpeechBubble
         $script:NextAutoWalkAt = [DateTime]::UtcNow.AddSeconds(-1)
         $autoWalkOnTick.Invoke($script:AutoWalkTimer, @([EventArgs]::Empty))
-        $idlePending = @($script:ContextSpeechQueue | Where-Object { $_.Kind -eq "idle" })
-        & $check "气泡消失后空闲搭话补上，并排到 25–35 分钟后" ($idlePending.Count -eq 1 -and (($script:NextAutoWalkAt - [DateTime]::UtcNow).TotalMinutes -gt 24))
+        & $check "气泡消失后自动散步补上，且不产生空闲聊天" ($script:IsWalking -and $script:IsAutoWalking -and @($script:ContextSpeechQueue | Where-Object { $_.Kind -eq "idle" }).Count -eq 0)
+        Stop-Walking
         $script:ContextSpeechQueue.Clear()
         if ($null -ne $script:ContextSpeechQueueTimer) { $script:ContextSpeechQueueTimer.Stop() }
         $script:NextAutoWalkAt = [DateTime]::UtcNow.AddSeconds(-1)
         Show-TransientSpeechBubble -Text "测试主动搭话气泡"
         $script:ActiveBubbleKind = "screen_interest"
         $autoWalkOnTick.Invoke($script:AutoWalkTimer, @([EventArgs]::Empty))
-        & $check "主动发言气泡出现时本轮空闲搭话让路" ((($script:NextAutoWalkAt - [DateTime]::UtcNow).TotalMinutes -gt 24) -and @($script:ContextSpeechQueue).Count -eq 0)
+        & $check "主动发言气泡出现时本轮自动散步让路" ((($script:NextAutoWalkAt - [DateTime]::UtcNow).TotalMinutes -gt 24) -and -not $script:IsWalking -and @($script:ContextSpeechQueue).Count -eq 0)
         Hide-SpeechBubble
+        $script:AutoWalkEnabled = $false
         $script:IdleSpeechEnabled = $false
 
         $script:IdleActionRandomEnabled = $false
@@ -11436,11 +11911,19 @@ if ($ActionSmokeTest) {
         & $check "设置窗显示当前 3 分钟间隔" ([string]$ui.IdleActionIntervalBox.Text -eq "3") "text=$($ui.IdleActionIntervalBox.Text)"
         & $check "设置窗显示长期记忆与识屏开关" ($null -ne $ui.MemoryCheck -and $null -ne $ui.ScreenCheck -and [string]$ui.ScreenIntervalBox.Text -eq "3" -and [string]$ui.ScreenCooldownBox.Text -eq "20")
         & $check "识屏默认关闭" ([bool]$ui.ScreenCheck.Tag.Checked -eq $false -and $ui.ScreenStateLabel.Text -match '关闭')
+        & $check "设置窗显示空闲聊天新规则说明" ($ui.IdleSpeechStateLabel.Text -match '画面久未变化|识屏聊天仍可独立工作|连续 3 次')
+        & $check "设置窗显示联网搜索总开关与当前配置状态" ($null -ne $ui.WebSearchCheck -and [bool]$ui.WebSearchCheck.Tag.Checked -eq $true -and $ui.WebSearchStateLabel.Text -match '开启' -and $ui.WebSearchStateLabel.Text -match '联网')
         & $check "随机动作状态文字说明会回到当前基础动作" ($ui.IdleActionStateLabel.Text -match '开启' -and $ui.IdleActionStateLabel.Text -match '当前基础动作') "text=$($ui.IdleActionStateLabel.Text)"
         $toggleOnClick = $ui.IdleActionRandomCheck.GetType().GetMethod("OnClick", [System.Reflection.BindingFlags]::Instance -bor [System.Reflection.BindingFlags]::NonPublic)
         $toggleOnClick.Invoke($ui.IdleActionRandomCheck, @([EventArgs]::Empty))
         [System.Windows.Forms.Application]::DoEvents()
         & $check "点击开关后状态文字变为关闭" ($ui.IdleActionStateLabel.Text -match '关闭') "text=$($ui.IdleActionStateLabel.Text)"
+        $toggleOnClick.Invoke($ui.WebSearchCheck, @([EventArgs]::Empty))
+        [System.Windows.Forms.Application]::DoEvents()
+        & $check "点击联网搜索开关后状态文字变为关闭" ($ui.WebSearchStateLabel.Text -match '关闭' -and -not [bool]$ui.WebSearchCheck.Tag.Checked) "text=$($ui.WebSearchStateLabel.Text)"
+        $toggleOnClick.Invoke($ui.WebSearchCheck, @([EventArgs]::Empty))
+        [System.Windows.Forms.Application]::DoEvents()
+        & $check "再次点击联网搜索开关后恢复开启" ($ui.WebSearchStateLabel.Text -match '开启' -and [bool]$ui.WebSearchCheck.Tag.Checked) "text=$($ui.WebSearchStateLabel.Text)"
         $toggleOnClick.Invoke($ui.ScreenCheck, @([EventArgs]::Empty))
         [System.Windows.Forms.Application]::DoEvents()
         & $check "点击识屏开关后状态文字变为开启" ($ui.ScreenStateLabel.Text -match '开启' -and [bool]$ui.ScreenCheck.Tag.Checked) "text=$($ui.ScreenStateLabel.Text)"
@@ -11455,6 +11938,7 @@ if ($ActionSmokeTest) {
         & $check "设置窗保存随机动作开关与间隔" (-not $script:IdleActionRandomEnabled -and $script:IdleActionIntervalMinutes -eq 7) "enabled=$($script:IdleActionRandomEnabled) minutes=$($script:IdleActionIntervalMinutes)"
         $savedSettings = Get-Content -Raw -LiteralPath $script:SettingsPath | ConvertFrom-Json
         & $check "随机动作设置已持久化到 settings.json" ($savedSettings.idleActionRandomEnabled -eq $false -and [int]$savedSettings.idleActionIntervalMinutes -eq 7) "enabled=$($savedSettings.idleActionRandomEnabled) minutes=$($savedSettings.idleActionIntervalMinutes)"
+        & $check "联网搜索总开关已持久化并同步右键菜单" ([bool]$savedSettings.webSearchEnabled -eq $true -and [int]$savedSettings.version -eq 16 -and [bool]$webSearchItem.Checked -eq $true -and [bool]$script:WebSearchEnabled -eq $true)
         & $check "记忆与识屏设置已持久化到 settings.json" ([bool]$savedSettings.memoryEnabled -eq $true -and [bool]$savedSettings.screenAwarenessEnabled -eq $true -and [int]$savedSettings.screenAwarenessIntervalMinutes -eq 5 -and [int]$savedSettings.screenAwarenessCooldownMinutes -eq 25 -and [bool]$screenAwareItem.Checked -eq $true -and [bool]$script:ScreenAwarenessEnabled -eq $true -and [int]$script:ScreenAwarenessIntervalMinutes -eq 5 -and [int]$script:ScreenAwarenessCooldownMinutes -eq 25)
         & $check "识屏设置保存后切换定时器已启动" ($script:ScreenAwarenessTimer.Enabled -eq $true)
         # 清理：测试结束前关闭识屏，避免本测试残留定时器；不影响正式用户设置（测试使用隔离数据目录）。
@@ -11525,7 +12009,7 @@ if ($EmptyStateSmokeTest) {
     }
 }
 
-if ($MemoryTest -or $AssistantPlanTest -or $ScreenAwarenessTest -or $MemorySmokeTest -or $AssistantPlanSmokeTest -or $ScreenAwarenessSmokeTest -or $MemoryManagerSmokeTest) {
+if ($MemoryTest -or $AssistantPlanTest -or $ScreenAwarenessTest -or $WebSearchTest -or $MemorySmokeTest -or $AssistantPlanSmokeTest -or $ScreenAwarenessSmokeTest -or $WebSearchSmokeTest -or $MemoryManagerSmokeTest) {
     . (Join-Path $PSScriptRoot "v22-tests.ps1")
 }
 

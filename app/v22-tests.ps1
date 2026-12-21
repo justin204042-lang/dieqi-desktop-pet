@@ -29,6 +29,10 @@ function Reset-V22TestData {
     $script:ScreenAwarenessNextCheckAt = [DateTime]::MaxValue
     $script:ScreenAwarenessLastSpokenAt = [DateTime]::MinValue
     $script:ScreenAwarenessLastHash = ""
+    $script:ScreenAwarenessLastObservedHash = ""
+    $script:ScreenAwarenessUnchangedCount = 0
+    $script:ScreenAwarenessStableIdleTriggered = $false
+    $script:ScreenAwarenessIdleUnchangedThreshold = 3
     $script:ScreenAwarenessLastTopic = ""
     $script:ScreenAwarenessLastStatus = ""
     $script:ScreenAwarenessTodayDate = ""
@@ -42,6 +46,10 @@ function Reset-V22TestData {
     $script:VoiceEnabled = $false
     $script:IdleSpeechEnabled = $false
     $script:AutoWalkEnabled = $false
+    $script:WebSearchEnabled = $true
+    $script:WebSearchDailyLimit = 30
+    $script:WebSearchDate = ""
+    $script:WebSearchCount = 0
     $script:CountdownEndsAt = $null
     $script:CountdownLabel = ""
     return $dir
@@ -410,11 +418,54 @@ if ($ScreenAwarenessTest) {
         & $check "空闲时不会误判为被其他发言占用" (-not (Test-AutoWalkBlockedByOtherSpeech))
         $script:ScreenAwarenessLastSpokenAt = [DateTime]::MinValue
         $idleQueued = Send-IdleSpeech
-        & $check "空闲搭话入队后也会启动共享冷却（避免识屏紧接一句）" ($idleQueued -and @($script:ContextSpeechQueue | Where-Object { $_.Kind -eq "idle" }).Count -eq 1 -and $script:ScreenAwarenessLastSpokenAt -ne [DateTime]::MinValue)
+        & $check "空闲搭话不占用识屏冷却/次数（两者独立）" ($idleQueued -and @($script:ContextSpeechQueue | Where-Object { $_.Kind -eq "idle" }).Count -eq 1 -and $script:ScreenAwarenessLastSpokenAt -eq [DateTime]::MinValue -and [int]$script:ScreenAwarenessTodayCount -eq 0)
         $script:ContextSpeechQueue.Clear()
         if ($null -ne $script:ContextSpeechQueueTimer) { $script:ContextSpeechQueueTimer.Stop() }
         $script:IdleSpeechEnabled = $false
         Schedule-NextAutoWalk
+
+        # ---- 空闲聊天：不再按时间；连续 3 次识屏无变化才触发，和识屏有趣内容开关独立 ----
+        $script:ScreenAwarenessEnabled = $false
+        $script:IdleSpeechEnabled = $true
+        $script:AutoWalkEnabled = $false
+        $script:ScreenAwarenessTestIgnoreQuiet = $true
+        $script:ScreenAwarenessTimer.Stop()
+        $script:ScreenAwarenessOcrJob = $null
+        $script:ScreenAwarenessGateJob = $null
+        $script:ContextSpeechJob = $null
+        $script:ContextSpeechQueue.Clear()
+        if ($null -ne $script:ContextSpeechQueueTimer) { $script:ContextSpeechQueueTimer.Stop() }
+        Hide-SpeechBubble
+        $script:ChatBusy = $false
+        $script:DialogOpen = $false
+        $script:QuickInputVisible = $false
+        Reset-ScreenIdleObservationState
+        & $check "空闲聊天开启、识屏聊天关闭时仍启用本地识屏监控" ((Test-ScreenMonitoringActive) -eq $true)
+        $staticA = Get-ScreenTextDigest -Text "安静的文档页面：一页没有变化的文字，用来测试连续三次识屏。"
+        $staticB = Get-ScreenTextDigest -Text "另一页不同的画面：用户切换了内容，应该重新计数。"
+        & $check "第一次看到画面只建立基线，不触发" ((Update-ScreenObservationState -Digest $staticA) -eq 1 -and -not (Test-ScreenIdleSpeechDue))
+        & $check "连续第二次没变化：还不到 3 次" ((Update-ScreenObservationState -Digest $staticA) -eq 2 -and -not (Test-ScreenIdleSpeechDue))
+        & $check "连续第三次没变化：达到触发条件" ((Update-ScreenObservationState -Digest $staticA) -eq 3 -and (Test-ScreenIdleSpeechDue))
+        $script:DialogOpen = $true
+        $busyIdle = Try-Trigger-ScreenIdleSpeech
+        & $check "设置窗打开/忙碌时空闲不生成、不标记已触发并约 15 秒后重试" (-not $busyIdle -and @($script:ContextSpeechQueue | Where-Object { $_.Kind -eq "idle" }).Count -eq 0 -and (Test-ScreenIdleSpeechDue) -and -not [bool]$script:ScreenAwarenessStableIdleTriggered -and $script:ScreenAwarenessNextCheckAt -lt (Get-Date).AddSeconds(25))
+        $script:DialogOpen = $false
+        $idleTriggered = Try-Trigger-ScreenIdleSpeech
+        & $check "连续 3 次无变化触发空闲 AI 情境队列" ($idleTriggered -and @($script:ContextSpeechQueue | Where-Object { $_.Kind -eq "idle" }).Count -eq 1 -and $script:ScreenAwarenessLastStatus -match '连续 3 次')
+        & $check "同一静止画面只主动一次，不反复刷屏" (-not (Test-ScreenIdleSpeechDue) -and -not (Try-Trigger-ScreenIdleSpeech) -and @($script:ContextSpeechQueue | Where-Object { $_.Kind -eq "idle" }).Count -eq 1)
+        $script:ContextSpeechQueue.Clear()
+        & $check "画面变化后重新开始计数" ((Update-ScreenObservationState -Digest $staticB) -eq 1 -and -not (Test-ScreenIdleSpeechDue))
+        $script:IdleSpeechEnabled = $false
+        & $check "关闭空闲聊天后，连续 3 次不变也不会触发" ((Update-ScreenObservationState -Digest $staticB) -eq 2 -and (Update-ScreenObservationState -Digest $staticB) -eq 3 -and -not (Test-ScreenIdleSpeechDue) -and -not (Try-Trigger-ScreenIdleSpeech))
+        $script:ScreenAwarenessEnabled = $true
+        & $check "空闲聊天关闭但识屏聊天开启时，监控仍有效" ((Test-ScreenMonitoringActive) -eq $true)
+        $script:ScreenAwarenessEnabled = $false
+        $script:IdleSpeechEnabled = $false
+        & $check "两个开关都关闭时不识屏" ((Test-ScreenMonitoringActive) -eq $false)
+        Reset-ScreenIdleObservationState
+        $script:IdleSpeechEnabled = $false
+        $script:ScreenAwarenessEnabled = $false
+        $script:ScreenAwarenessLastSpokenAt = [DateTime]::MinValue
 
         # 模拟门控结果 interesting=true -> 只入 AI 情境队列；同屏/冷却内不重复打扰
         $script:ScreenAwarenessEnabled = $true
@@ -435,6 +486,7 @@ if ($ScreenAwarenessTest) {
         $queued = @($script:ContextSpeechQueue | Where-Object { $_.Kind -eq "screen_interest" })
         & $check "有意思时只把话题送入 AI 情境队列（不当场上屏）" ($queued.Count -eq 1 -and $queued[0].Data.Topic -match '机械键盘' -and $queued[0].Data.Excerpt -match '预算500' -and [int]$script:ScreenAwarenessTodayCount -eq 1)
         & $check "主动搭话会记录冷却起点与主题" ($script:ScreenAwarenessLastSpokenAt -ne [DateTime]::MinValue -and $script:ScreenAwarenessLastTopic -match '机械键盘')
+        & $check "识屏话题开口后，空闲计数清零（需重新连续 3 次无变化）" ([int]$script:ScreenAwarenessUnchangedCount -eq 0 -and -not [bool]$script:ScreenAwarenessStableIdleTriggered)
         & $check "识屏话题入队后，空闲对话下一轮顺延" (($script:NextAutoWalkAt - [DateTime]::UtcNow).TotalMinutes -gt 24)
 
         $wrapper2 = [pscustomobject]@{
@@ -460,6 +512,33 @@ if ($ScreenAwarenessTest) {
         $script:ScreenAwarenessGateJob = $wrapper3
         Poll-ScreenGateJob
         & $check "门控判定无趣时不主动搭话" (@($script:ContextSpeechQueue).Count -eq 0 -and $script:ScreenAwarenessLastStatus -match '没有值得')
+
+        # 门控说“无趣”但画面已连续 3 次没变：若空闲聊天开着，按空闲聊天规则开口；
+        # 它不消耗识屏的每日次数或冷却。
+        $script:ContextSpeechQueue.Clear()
+        if ($null -ne $script:ContextSpeechQueueTimer) { $script:ContextSpeechQueueTimer.Stop() }
+        $script:IdleSpeechEnabled = $true
+        $script:ScreenAwarenessLastSpokenAt = (Get-Date).AddMinutes(-30)
+        $script:ScreenAwarenessTodayCount = 0
+        Reset-ScreenIdleObservationState
+        [void](Update-ScreenObservationState -Digest $staticA)
+        [void](Update-ScreenObservationState -Digest $staticA)
+        [void](Update-ScreenObservationState -Digest $staticA)
+        $idleFallbackWrapper = [pscustomobject]@{
+            AiJob = [pscustomobject]@{ State = "done"; Result = [pscustomobject]@{ interesting = $false; topic = ""; reason = "普通浏览" }; Error = "" }
+            Text = "普通的文字页面，连续三次没有变化"
+            App = "msedge"
+            Title = "普通页面"
+            Digest = $staticA
+        }
+        $script:ScreenAwarenessGateJob = $idleFallbackWrapper
+        Poll-ScreenGateJob
+        & $check "门控无趣但连续 3 次无变化时，空闲聊天仍会触发" (@($script:ContextSpeechQueue | Where-Object { $_.Kind -eq "idle" }).Count -eq 1 -and [int]$script:ScreenAwarenessTodayCount -eq 0 -and $script:ScreenAwarenessLastSpokenAt -lt (Get-Date).AddMinutes(-20))
+        & $check "门控无趣触发空闲后，仍在同屏只触发一次" (-not (Try-Trigger-ScreenIdleSpeech))
+        $script:ContextSpeechQueue.Clear()
+        $script:IdleSpeechEnabled = $false
+        $script:ScreenAwarenessLastSpokenAt = (Get-Date).AddMinutes(-30)
+        $script:ScreenAwarenessTodayCount = 0
 
         # 门控已判定有趣、但此刻正在聊天/有气泡等忙碌：不能写哈希、不能扣次数或冷却；
         # 15 秒后应再看同一画面，而不是永久错过。
@@ -547,6 +626,165 @@ if ($ScreenAwarenessTest) {
     }
     $fail = $script:V22ScreenFail
     Write-V22TestResult -Name "ScreenAwarenessTest" -Fail $fail
+}
+
+# ================= 离线：DeepSeek 联网搜索（规则/总开关/上限/重试） =================
+if ($WebSearchTest) {
+    $script:V22WebSearchFail = 0
+    $check = {
+        param([string]$Name, [bool]$Condition, [string]$Detail = "")
+        if ($Condition) { Write-Host "OK:   $Name" }
+        else { $script:V22WebSearchFail++; Write-Host "FAIL: $Name $Detail" }
+    }
+    try {
+        [void](Reset-V22TestData -Name "websearch")
+        $script:VoiceEnabled = $false
+        $script:IdleSpeechEnabled = $false
+        $script:AutoWalkEnabled = $false
+        $script:ChatBusy = $false
+        $official = [pscustomobject]@{
+            apiUrl = "https://api.deepseek.com/chat/completions"
+            baseUrl = ""
+            chatPath = ""
+            model = "deepseek-flash"
+            temperature = 0.8
+            timeoutSeconds = 60
+            extraHeaders = "{}"
+            extraBody = '{"thinking":{"type":"disabled"}}'
+        }
+        $officialV1 = [pscustomobject]@{ apiUrl = "https://api.deepseek.com/v1/chat/completions"; baseUrl = ""; chatPath = ""; model = "deepseek-flash"; extraBody = '{"thinking":{"type":"disabled"}}' }
+        $otherHost = [pscustomobject]@{ apiUrl = "https://api.example.com/chat/completions"; baseUrl = ""; chatPath = ""; model = "deepseek-flash"; extraBody = '{"thinking":{"type":"disabled"}}' }
+        $otherModel = [pscustomobject]@{ apiUrl = "https://api.deepseek.com/chat/completions"; baseUrl = ""; chatPath = ""; model = "deepseek-v4-pro"; extraBody = '{"thinking":{"type":"disabled"}}' }
+        $thinkingOn = [pscustomobject]@{ apiUrl = "https://api.deepseek.com/chat/completions"; baseUrl = ""; chatPath = ""; model = "deepseek-flash"; extraBody = '{"thinking":{"type":"enabled"}}' }
+        $noThinking = [pscustomobject]@{ apiUrl = "https://api.deepseek.com/chat/completions"; baseUrl = ""; chatPath = ""; model = "deepseek-flash"; extraBody = "{}" }
+        $missingThinking = [pscustomobject]@{ apiUrl = "https://api.deepseek.com/chat/completions"; baseUrl = ""; chatPath = ""; model = "deepseek-flash"; extraBody = "" }
+        & $check "官方 DeepSeek deepseek-flash 显式关闭思考时支持联网搜索" ((Test-WebSearchSupported -Config $official) -and (Test-WebSearchSupported -Config $officialV1))
+        & $check "非官方地址/其他模型/开启思考/未显式关闭思考时自动跳过搜索工具" (-not (Test-WebSearchSupported -Config $otherHost) -and -not (Test-WebSearchSupported -Config $otherModel) -and -not (Test-WebSearchSupported -Config $thinkingOn) -and -not (Test-WebSearchSupported -Config $noThinking) -and -not (Test-WebSearchSupported -Config $missingThinking))
+
+        $suppressedA = Test-WebSearchSuppressedByUser -Text "别搜了，今天天气怎么样"
+        $suppressedB = Test-WebSearchSuppressedByUser -Text "不用查，随便聊聊"
+        $suppressedC = Test-WebSearchSuppressedByUser -Text "不要联网搜索"
+        $suppressedD = Test-WebSearchSuppressedByUser -Text "先别搜"
+        & $check "识别「别搜/不用查/不要联网」等当轮跳过指令" ($suppressedA -and $suppressedB -and $suppressedC -and $suppressedD)
+        $suppressedNo1 = Test-WebSearchSuppressedByUser -Text "今天天气怎么样"
+        $suppressedNo2 = Test-WebSearchSuppressedByUser -Text "我昨天搜到一首好歌"
+        $suppressedNo3 = Test-WebSearchSuppressedByUser -Text "你猜猜看"
+        $suppressedNo4 = Test-WebSearchSuppressedByUser -Text "我特别搜了一下这个资料"
+        $suppressedNo5 = Test-WebSearchSuppressedByUser -Text "区别搜索方法的优劣"
+        & $check "普通聊天/提到查过资料/特别搜/区别搜索不会被误判为别搜" (-not $suppressedNo1 -and -not $suppressedNo2 -and -not $suppressedNo3 -and -not $suppressedNo4 -and -not $suppressedNo5)
+
+        $script:WebSearchEnabled = $true
+        $script:WebSearchCount = 0
+        $planSearch = Get-WebSearchRequestPlan -Config $official -Text "今天天气怎么样？"
+        $planNoSearch = Get-WebSearchRequestPlan -Config $official -Text "别搜，今天天气怎么样？"
+        & $check "普通聊天搜索计划：符合条件时带搜索工具、说别搜时不带" (@($planSearch.Tools).Count -eq 1 -and @($planSearch.Tools)[0].type -eq "deepseek_web_search" -and -not $planSearch.Suppressed -and @($planNoSearch.Tools).Count -eq 0 -and $planNoSearch.Suppressed)
+        $script:WebSearchEnabled = $false
+        $planOff = Get-WebSearchRequestPlan -Config $official -Text "今天天气怎么样？"
+        & $check "总开关关闭时不带搜索工具" (@($planOff.Tools).Count -eq 0 -and -not $planOff.LimitReached)
+        $script:WebSearchEnabled = $true
+        $script:WebSearchCount = 30
+        $planLimit = Get-WebSearchRequestPlan -Config $official -Text "今天天气怎么样？"
+        & $check "达到每日 30 次上限后不再带搜索工具" (@($planLimit.Tools).Count -eq 0 -and $planLimit.LimitReached)
+        $script:WebSearchCount = 0
+
+        & $check "识别天气/新闻/版本/价格等实时问题" ((Test-WebSearchRealtimeQuery -Text "今天上海的天气怎么样？") -and (Test-WebSearchRealtimeQuery -Text "最近有什么新闻？") -and (Test-WebSearchRealtimeQuery -Text "DeepSeek V4.1 有什么更新？") -and (Test-WebSearchRealtimeQuery -Text "这个现在多少钱？"))
+        & $check "普通闲聊/观点/穿搭/纯时间问题不算实时问题" (-not (Test-WebSearchRealtimeQuery -Text "今天好累啊，陪我聊会儿。") -and -not (Test-WebSearchRealtimeQuery -Text "你喜欢什么颜色？") -and -not (Test-WebSearchRealtimeQuery -Text "我今天该穿什么颜色的衣服？") -and -not (Test-WebSearchRealtimeQuery -Text "现在几点了？") -and -not (Test-WebSearchRealtimeQuery -Text "今天星期几？"))
+        $ctxRealtime = [pscustomobject]@{ SearchActive = $true; SearchRetryAttempted = $false; ResponseSearchCount = 0; UserText = "今天上海的天气怎么样？" }
+        & $check "没搜就直接回答实时问题（即使语气肯定）也会重试" (Test-WebSearchRetryNeeded -Context $ctxRealtime -ReplyText "今天上海晴，气温 8 到 15 度。")
+        $ctxCasual = [pscustomobject]@{ SearchActive = $true; SearchRetryAttempted = $false; ResponseSearchCount = 0; UserText = "今天好累啊，陪我聊会儿。" }
+        & $check "普通闲聊不触发搜索重试" (-not (Test-WebSearchRetryNeeded -Context $ctxCasual -ReplyText "我在这里，慢慢来。"))
+
+        $uncertainA = Test-WebSearchUncertainReply -Reply "这个我没听说过。" -UserText "DeepSeek V4.1 有什么更新？"
+        $uncertainB = Test-WebSearchUncertainReply -Reply "我不太清楚，可能要看官方说明。" -UserText "这个新版本什么时候发布？"
+        $uncertainC = Test-WebSearchUncertainReply -Reply "我不知道。" -UserText "今天天气怎么样？"
+        $condUncertain = ([bool]$uncertainA) -and ([bool]$uncertainB) -and ([bool]$uncertainC)
+        & $check "没搜且说「没听过/不知道」会触发自动重试" $condUncertain
+        $uncertainD = Test-WebSearchUncertainReply -Reply "今天天气不错，适合散步。" -UserText "今天天气怎么样？"
+        $uncertainE = Test-WebSearchUncertainReply -Reply "我不知道你在说什么。" -UserText "你好呀"
+        $condUncertainNo = (-not [bool]$uncertainD) -and (-not [bool]$uncertainE)
+        & $check "正常回答/闲聊式「不知道」不会触发搜索重试" $condUncertainNo
+        $ctxRetry = [pscustomobject]@{ SearchActive = $true; SearchRetryAttempted = $false; ResponseSearchCount = 0; UserText = "今天天气怎么样？" }
+        & $check "没搜却不知道时需要重试" (Test-WebSearchRetryNeeded -Context $ctxRetry -ReplyText "我不知道")
+        $ctxRetry.ResponseSearchCount = 1
+        & $check "已经搜过时不再重试" (-not (Test-WebSearchRetryNeeded -Context $ctxRetry -ReplyText "我不知道"))
+        $ctxRetry.ResponseSearchCount = 0; $ctxRetry.SearchActive = $false
+        & $check "搜索工具未启用时不重试" (-not (Test-WebSearchRetryNeeded -Context $ctxRetry -ReplyText "我不知道"))
+        $ctxRetry.SearchActive = $true; $ctxRetry.SearchRetryAttempted = $true
+        & $check "每轮最多自动重试一次" (-not (Test-WebSearchRetryNeeded -Context $ctxRetry -ReplyText "我不知道"))
+
+        $extraConfig = [pscustomobject]@{
+            apiUrl = "https://api.deepseek.com/chat/completions"
+            baseUrl = ""
+            chatPath = ""
+            model = "deepseek-flash"
+            temperature = 0.8
+            timeoutSeconds = 60
+            extraHeaders = "{}"
+            extraBody = '{"thinking":{"type":"disabled"},"tools":[{"type":"wrong"}]}'
+        }
+        # 配置文件里的 extraBody.tools / tool_choice 在 Load-AiConfig 就被剔除，
+        # 这样记忆整理、提醒规划、情境发言等直接合并 extraBody 的后台 helper 也不会带上工具。
+        $aiConfigPathForTest = [string]$script:AiConfigPath
+        $aiConfigOriginal = if (Test-Path -LiteralPath $aiConfigPathForTest) { [System.IO.File]::ReadAllText($aiConfigPathForTest) } else { $null }
+        try {
+            $probeConfig = [ordered]@{
+                provider = "test"
+                apiUrl = "https://api.deepseek.com/chat/completions"
+                baseUrl = ""
+                chatPath = ""
+                model = "deepseek-flash"
+                temperature = 0.8
+                timeoutSeconds = 60
+                historyLimit = 20
+                extraHeaders = "{}"
+                extraBody = '{"thinking":{"type":"disabled"},"tools":[{"type":"wrong"}],"tool_choice":"auto"}'
+                personaPrompt = ""
+            } | ConvertTo-Json -Depth 6
+            [System.IO.File]::WriteAllText($aiConfigPathForTest, $probeConfig, [System.Text.UTF8Encoding]::new($false))
+            $loadedConfig = Load-AiConfig
+            $loadedExtra = [string]$loadedConfig.extraBody | ConvertFrom-Json
+            & $check "读取配置时剔除 extraBody 的 tools/tool_choice（后台 helper 不会误带）" ($null -eq $loadedExtra.PSObject.Properties["tools"] -and $null -eq $loadedExtra.PSObject.Properties["tool_choice"] -and [string]$loadedExtra.thinking.type -eq "disabled")
+        }
+        finally {
+            if ($null -ne $aiConfigOriginal) {
+                [System.IO.File]::WriteAllText($aiConfigPathForTest, $aiConfigOriginal, [System.Text.UTF8Encoding]::new($false))
+            }
+        }
+        $searchTool = @([pscustomobject]@{ type = "deepseek_web_search" })
+        $payloadSearch = New-ChatApiPayload -Config $extraConfig -ApiKey "test-key" -Messages @([pscustomobject]@{ role = "user"; content = "hi" }) -Tools $searchTool | ConvertFrom-Json
+        $toolTypes = @($payloadSearch.tools | ForEach-Object { [string]$_.type })
+        & $check "主聊天在顶层带 deepseek_web_search，extraBody 不残留 tools" ($toolTypes.Count -eq 1 -and $toolTypes[0] -eq "deepseek_web_search" -and $null -eq $payloadSearch.extraBody.PSObject.Properties["tools"] -and [string]$payloadSearch.extraBody.thinking.type -eq "disabled")
+        & $check "不强制 tool_choice（官方不允许，顶层/extraBody 均无）" ($null -eq $payloadSearch.PSObject.Properties["tool_choice"] -and $null -eq $payloadSearch.extraBody.PSObject.Properties["tool_choice"])
+        $payloadPlain = New-ChatApiPayload -Config $extraConfig -ApiKey "test-key" -Messages @([pscustomobject]@{ role = "user"; content = "hi" }) | ConvertFrom-Json
+        & $check "未传 -Tools 的请求不带 tools（即使 extraBody 原含 tools）" ($null -eq $payloadPlain.PSObject.Properties["tools"] -and $null -eq $payloadPlain.extraBody.PSObject.Properties["tools"] -and $null -eq $payloadPlain.extraBody.PSObject.Properties["tool_choice"])
+
+        $timeContext = Get-ChatTimeContext
+        $rules = Get-WebSearchRules
+        & $check "联网提示含当前日期时间" ($timeContext -match (Get-Date).ToString("yyyy-MM-dd") -and $timeContext -match '当前本地时间')
+        & $check "联网规则要求实时信息优先搜、普通闲聊直接答" ($rules -match '实时' -and $rules -match '天气' -and $rules -match '普通闲聊' -and $rules -match '不要每句都搜')
+        & $check "联网规则禁止念网址/来源留聊天窗口展示" ($rules -match '不要念网址' -and $rules -match '参考来源' -and $rules -match '别搜')
+
+        $today = (Get-Date).ToString("yyyy-MM-dd")
+        $script:WebSearchDate = "2000-01-01"
+        $script:WebSearchCount = 7
+        & $check "跨天自动清零每日搜索计数" ((Get-WebSearchUsedToday) -eq 0 -and $script:WebSearchDate -eq $today)
+        Add-WebSearchUsage -Count 2
+        Add-WebSearchUsage -Count 1
+        $savedSearch = Get-Content -Raw -LiteralPath $script:SettingsPath -Encoding UTF8 | ConvertFrom-Json
+        & $check "搜索次数累计并写入 settings.json" ([int]$script:WebSearchCount -eq 3 -and [int]$savedSearch.webSearchCount -eq 3 -and [string]$savedSearch.webSearchDate -eq $today)
+        $stateOn = Get-WebSearchStateText -Enabled $true -Config $official
+        $stateOff = Get-WebSearchStateText -Enabled $false -Config $official
+        $stateUnsupported = Get-WebSearchStateText -Enabled $true -Config $otherModel
+        & $check "搜索开关状态文案显示今日用量/关闭/配置不兼容" ($stateOn -match '开启' -and $stateOn -match '3/30' -and $stateOff -match '关闭' -and $stateUnsupported -match '仅 DeepSeek 官方 deepseek-flash 支持')
+        $script:WebSearchCount = 30
+        & $check "达到每日上限时状态显示 30/30" ((Get-WebSearchStateText -Enabled $true -Config $official) -match '30/30')
+    }
+    catch {
+        $script:V22WebSearchFail++
+        Write-Host "FAIL: exception $($_.Exception.Message) @ $($_.InvocationInfo.ScriptLineNumber)"
+    }
+    $fail = $script:V22WebSearchFail
+    Write-V22TestResult -Name "WebSearchTest" -Fail $fail
 }
 
 # ================= 离线 UI：记忆与习惯管理窗口 =================
@@ -838,6 +1076,83 @@ if ($ScreenAwarenessSmokeTest) {
     catch {
         Remove-Item Env:DIEQI_SCREEN_TRACE -ErrorAction SilentlyContinue
         Write-Host "ScreenAwarenessSmokeTest: FAIL - $($_.Exception.Message) @ $($_.InvocationInfo.ScriptLineNumber)"
+        [Environment]::Exit(1)
+    }
+}
+
+# ================= 真实 AI：DeepSeek 官方联网搜索 -> 来源展示但不写历史 =================
+if ($WebSearchSmokeTest) {
+    [void](Reset-V22TestData -Name "websearch-live")
+    $script:MemoryEnabled = $false
+    $script:Memory = @()
+    $script:MemoryLoaded = $true
+    $script:ChatHistory = @()
+    $script:VoiceEnabled = $false
+    $script:IdleSpeechEnabled = $false
+    $script:AutoWalkEnabled = $false
+    $script:ChatBusy = $false
+    $script:WebSearchEnabled = $true
+    $script:WebSearchDailyLimit = 30
+    $script:WebSearchDate = ""
+    $script:WebSearchCount = 0
+    $script:AiConfig = Load-AiConfig
+    if ($null -eq $script:AiConfig -or [string]::IsNullOrWhiteSpace([string]$script:AiConfig.apiUrl)) {
+        Write-Host "WebSearchSmokeTest: SKIP (no AI API configured)"
+        [Environment]::Exit(0)
+    }
+    if (-not (Test-WebSearchSupported -Config $script:AiConfig)) {
+        Write-Host "WebSearchSmokeTest: SKIP (当前配置不是 DeepSeek 官方 deepseek-flash + 关闭思考)"
+        [Environment]::Exit(0)
+    }
+    try {
+        Open-ChatWindow
+        [System.Windows.Forms.Application]::DoEvents()
+        $question = "今天上海的天气怎么样？"
+        if (-not [string]::IsNullOrWhiteSpace($env:DIEQI_WEBSEARCH_SMOKE_PROMPT)) { $question = $env:DIEQI_WEBSEARCH_SMOKE_PROMPT }
+        $assistantBefore = @($script:ChatHistory | Where-Object { $_.role -eq "assistant" }).Count
+        Send-ChatText -Text $question -Source "window"
+        $done = Test-V22LiveWait -Condition {
+            (-not $script:ChatBusy) -and (@($script:ChatHistory | Where-Object { $_.role -eq "assistant" }).Count -gt $assistantBefore)
+        } -Seconds 180
+        if (-not $done) { throw "联网搜索聊天超时。" }
+        $reply = [string](@($script:ChatHistory | Where-Object { $_.role -eq "assistant" } | Select-Object -Last 1)[0].content)
+        $windowText = if ($null -ne $script:ChatHistoryBox -and -not $script:ChatHistoryBox.IsDisposed) { [string]$script:ChatHistoryBox.Text } else { "" }
+        $searches = [int]$script:WebSearchCount
+        $sources = @($script:LastChatSources)
+        Write-Host "联网搜索回复：$(($reply -replace '\s+',' '))"
+        Write-Host "本次累计搜索次数：$searches；来源 $($sources.Count) 条；聊天窗口含参考来源：$($windowText -match '参考来源')"
+        if ($searches -lt 1) { throw "没有实际触发 DeepSeek 联网搜索（WebSearchCount=$searches）。" }
+        if ($sources.Count -lt 1) { throw "主回复没有解析到参考来源。" }
+        if ($windowText -notmatch '参考来源') { throw "聊天窗口没有显示参考来源。" }
+        foreach ($source in $sources) {
+            if ($windowText -notmatch [regex]::Escape([string]$source.url)) { throw "聊天窗口缺少来源 URL：$($source.url)" }
+        }
+        if ($reply -match '参考来源') { throw "来源块不应进入聊天历史/朗读文本。" }
+        foreach ($source in $sources) {
+            if ($reply.Contains([string]$source.url)) { throw "来源 URL 不应进入聊天历史/朗读文本。" }
+        }
+        Write-Host "OK:   搜索结果带引用 -> 聊天窗口展示来源，气泡/历史保持纯台词"
+
+        # 当轮说「别搜」时不再调用搜索工具（即使问题本身像实时信息）。
+        $searchesBeforeSuppressed = [int]$script:WebSearchCount
+        $assistantBefore = @($script:ChatHistory | Where-Object { $_.role -eq "assistant" }).Count
+        Send-ChatText -Text "别搜，今天北京的天气怎么样？" -Source "window"
+        $suppressedDone = Test-V22LiveWait -Condition {
+            (-not $script:ChatBusy) -and (@($script:ChatHistory | Where-Object { $_.role -eq "assistant" }).Count -gt $assistantBefore)
+        } -Seconds 120
+        if (-not $suppressedDone) { throw "「别搜」聊天超时。" }
+        if ([int]$script:WebSearchCount -ne $searchesBeforeSuppressed) {
+            throw "用户说「别搜」后仍然触发了联网搜索（$searchesBeforeSuppressed -> $($script:WebSearchCount)）。"
+        }
+        if (@($script:LastChatSources).Count -ne 0) { throw "用户说「别搜」后不应显示参考来源。" }
+        Write-Host "OK:   用户说「别搜」后未再调用搜索工具"
+        Write-Host "WebSearchSmokeTest: PASS"
+        Hide-SpeechBubble
+        try { $script:ChatForm.Dispose() } catch { }
+        [Environment]::Exit(0)
+    }
+    catch {
+        Write-Host "WebSearchSmokeTest: FAIL - $($_.Exception.Message) @ $($_.InvocationInfo.ScriptLineNumber)"
         [Environment]::Exit(1)
     }
 }

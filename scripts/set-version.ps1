@@ -14,7 +14,9 @@ $profilePath = Join-Path $appDir "config\pet-profile.json"
 $profile = Get-Content -Raw -Encoding UTF8 -LiteralPath $profilePath | ConvertFrom-Json
 $profile | Add-Member -NotePropertyName version -NotePropertyValue $Version -Force
 $profile | Add-Member -NotePropertyName versionLabel -NotePropertyValue "v$Version" -Force
-[System.IO.File]::WriteAllText($profilePath, ($profile | ConvertTo-Json -Depth 12) + "`n", $utf8NoBom)
+# 仓库里的 JSON 使用 LF；ConvertTo-Json 在 Windows PowerShell 7 下会输出 CRLF，统一转回 LF，避免整文件无意义 diff。
+$profileJson = (($profile | ConvertTo-Json -Depth 12) + "`n").Replace("`r`n", "`n")
+[System.IO.File]::WriteAllText($profilePath, $profileJson, $utf8NoBom)
 
 $mainScript = Get-ChildItem -LiteralPath $appDir -Filter "*-pet.ps1" -File | Select-Object -First 1
 if ($null -eq $mainScript) { throw "找不到主脚本 *-pet.ps1" }

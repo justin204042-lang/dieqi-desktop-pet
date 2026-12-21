@@ -17,7 +17,7 @@ $testData = Join-Path $root "tests\.test-data"
 if (Test-Path -LiteralPath $testData) { Remove-Item -LiteralPath $testData -Recurse -Force -ErrorAction SilentlyContinue }
 New-Item -ItemType Directory -Force -Path $testData | Out-Null
 
-$tests = @("ActionCatalogTest", "ActionDirectiveTest", "ActionSmokeTest", "EmptyStateSmokeTest", "CommandParseTest", "ContextSpeechTest", "MemoryTest", "AssistantPlanTest", "ScreenAwarenessTest", "SmokeTest", "SettingsSmokeTest", "TodoSmokeTest", "ReminderSmokeTest", "DialogSmokeTest", "CountdownBubbleSmokeTest", "MemoryManagerSmokeTest")
+$tests = @("ActionCatalogTest", "ActionDirectiveTest", "ActionSmokeTest", "EmptyStateSmokeTest", "CommandParseTest", "ContextSpeechTest", "MemoryTest", "AssistantPlanTest", "ScreenAwarenessTest", "WebSearchTest", "SmokeTest", "SettingsSmokeTest", "TodoSmokeTest", "ReminderSmokeTest", "DialogSmokeTest", "CountdownBubbleSmokeTest", "MemoryManagerSmokeTest")
 if ($IncludeVoice) { $tests += @("VoiceSmokeTest", "IdleSpeechSmokeTest") }
 $results = @()
 foreach ($test in $tests) {
@@ -30,7 +30,7 @@ foreach ($test in $tests) {
     Write-Host ">>> $test exit=$code (${seconds}s)"
 }
 if ($IncludeLive) {
-    foreach ($test in @("ConversationSmokeTest", "QuickChatSmokeTest")) {
+    foreach ($test in @("ConversationSmokeTest", "QuickChatSmokeTest", "WebSearchSmokeTest")) {
         $started = Get-Date
         Write-Host "`n===== $test (LIVE API) ====="
         & $PowerShellExe -NoProfile -STA -ExecutionPolicy Bypass -File $main "-$test"

@@ -26,6 +26,60 @@ function Get-ScreenAwarenessNextMorning {
     return $morning.AddSeconds(20)
 }
 
+function Test-ScreenMonitoringActive {
+    # 识屏有两个独立消费者：① 识屏主动聊天（有趣才开口）② 空闲时主动说话（连续 3 次画面没变开口）。
+    # 任一开启都需要本地 OCR；两个都关闭时绝不读取屏幕。
+    return ([bool]$script:ScreenAwarenessEnabled -or [bool]$script:IdleSpeechEnabled)
+}
+
+function Reset-ScreenIdleObservationState {
+    $script:ScreenAwarenessLastObservedHash = ""
+    $script:ScreenAwarenessUnchangedCount = 0
+    $script:ScreenAwarenessStableIdleTriggered = $false
+}
+
+function Update-ScreenObservationState {
+    param([string]$Digest)
+    if ([string]::IsNullOrWhiteSpace($Digest)) { return 0 }
+    if (-not [string]::IsNullOrWhiteSpace([string]$script:ScreenAwarenessLastObservedHash) -and
+        $Digest -eq [string]$script:ScreenAwarenessLastObservedHash) {
+        $script:ScreenAwarenessUnchangedCount = [int]$script:ScreenAwarenessUnchangedCount + 1
+    }
+    else {
+        $script:ScreenAwarenessLastObservedHash = $Digest
+        $script:ScreenAwarenessUnchangedCount = 1
+        $script:ScreenAwarenessStableIdleTriggered = $false
+    }
+    return [int]$script:ScreenAwarenessUnchangedCount
+}
+
+function Test-ScreenIdleSpeechDue {
+    if (-not [bool]$script:IdleSpeechEnabled) { return $false }
+    if ([bool]$script:ScreenAwarenessStableIdleTriggered) { return $false }
+    $threshold = [Math]::Max(1, [int]$script:ScreenAwarenessIdleUnchangedThreshold)
+    return ([int]$script:ScreenAwarenessUnchangedCount -ge $threshold)
+}
+
+function Try-Trigger-ScreenIdleSpeech {
+    if (-not (Test-ScreenIdleSpeechDue)) { return $false }
+    if (Test-ScreenAwarenessQuietNow) { return $false }
+    # OCR 期间用户可能打开了聊天/设置、正在说话或出现气泡；这时不生成/朗读空闲台词，
+    # 也不把同一静止画面标记为已触发，约 15 秒后再看这次画面。
+    if (Test-ScreenAwarenessBusy) {
+        $script:ScreenAwarenessNextCheckAt = (Get-Date).AddSeconds(15)
+        $script:ScreenAwarenessLastStatus = "你正在忙，稍后再看这次画面"
+        Write-ScreenTrace "IDLE_DEFER_BUSY"
+        return $false
+    }
+    $threshold = [Math]::Max(1, [int]$script:ScreenAwarenessIdleUnchangedThreshold)
+    $spoke = Send-IdleSpeech
+    if (-not $spoke) { return $false }
+    $script:ScreenAwarenessStableIdleTriggered = $true
+    $script:ScreenAwarenessLastStatus = "连续 $threshold 次识屏画面没有变化，主动找你聊聊"
+    Write-ScreenTrace ("IDLE_YES count={0}" -f $script:ScreenAwarenessUnchangedCount)
+    return $true
+}
+
 function Get-ScreenTextDigest {
     param([string]$Text)
     $normalized = ([string]$Text).ToLowerInvariant() -replace '\s+', ''
@@ -171,7 +225,7 @@ function Poll-ScreenOcrJob {
         try { Remove-Item -LiteralPath ([string]$job.ResultPath) -Force -ErrorAction SilentlyContinue } catch { }
         $script:ScreenAwarenessOcrJob = $null
         $script:ScreenAwarenessOcrPollTimer.Stop()
-        if (-not [bool]$script:ScreenAwarenessEnabled) { return }
+        if (-not (Test-ScreenMonitoringActive)) { return }
         if ($null -eq $result) {
             $script:ScreenAwarenessLastStatus = "本地 OCR 没有返回结果（exit $exitCode）"
             Write-ScreenTrace ("OCR_FAIL exit={0}" -f $exitCode)
@@ -207,11 +261,7 @@ function Poll-ScreenOcrJob {
             return
         }
         $digest = Get-ScreenTextDigest -Text $text
-        if (-not [string]::IsNullOrWhiteSpace($digest) -and $digest -eq [string]$script:ScreenAwarenessLastHash) {
-            $script:ScreenAwarenessLastStatus = "画面文字没有变化"
-            Write-ScreenTrace "OCR_UNCHANGED"
-            return
-        }
+        $observedCount = Update-ScreenObservationState -Digest $digest
         if ([bool]$script:IsTestMode -and -not [string]::IsNullOrWhiteSpace($env:DIEQI_SCREEN_TEST_STOP_AFTER_OCR)) {
             $script:ScreenAwarenessLastHash = $digest
             $script:ScreenAwarenessLastStatus = "OCR完成（测试）"
@@ -220,6 +270,30 @@ function Poll-ScreenOcrJob {
         }
 
         $now = Get-Date
+        if (Test-ScreenAwarenessQuietNow -Now $now) {
+            $script:ScreenAwarenessLastStatus = "23:00–08:00 静默时段，不主动搭话"
+            return
+        }
+
+        # 只开了「空闲时主动说话」：不把画面文字交给 AI 找话题，只在本地判断是否连续 3 次没变。
+        if (-not [bool]$script:ScreenAwarenessEnabled) {
+            if ([bool]$script:IdleSpeechEnabled) {
+                if (-not (Test-ScreenIdleSpeechDue)) {
+                    $script:ScreenAwarenessLastStatus = "画面没有变化（连续第 $observedCount 次）"
+                    Write-ScreenTrace ("OCR_UNCHANGED count={0}" -f $observedCount)
+                }
+                [void](Try-Trigger-ScreenIdleSpeech)
+            }
+            return
+        }
+
+        if (-not [string]::IsNullOrWhiteSpace($digest) -and $digest -eq [string]$script:ScreenAwarenessLastHash) {
+            $script:ScreenAwarenessLastStatus = "画面文字没有变化"
+            Write-ScreenTrace ("OCR_UNCHANGED count={0}" -f $observedCount)
+            [void](Try-Trigger-ScreenIdleSpeech)
+            return
+        }
+
         if ($script:ScreenAwarenessTodayDate -ne $now.ToString("yyyy-MM-dd")) {
             $script:ScreenAwarenessTodayDate = $now.ToString("yyyy-MM-dd")
             $script:ScreenAwarenessTodayCount = 0
@@ -227,6 +301,7 @@ function Poll-ScreenOcrJob {
         if ($script:ScreenAwarenessTodayCount -ge 6) {
             $script:ScreenAwarenessLastStatus = "今天主动搭话已达上限（6 次）"
             Write-ScreenTrace "GATE_DAILY_CAP"
+            [void](Try-Trigger-ScreenIdleSpeech)
             return
         }
         if ($script:ScreenAwarenessLastSpokenAt -ne [DateTime]::MinValue) {
@@ -234,12 +309,9 @@ function Poll-ScreenOcrJob {
             if ($elapsed -lt [double]$script:ScreenAwarenessCooldownMinutes) {
                 $script:ScreenAwarenessLastStatus = "距上次主动搭话不到 $($script:ScreenAwarenessCooldownMinutes) 分钟，先不打扰"
                 Write-ScreenTrace ("GATE_COOLDOWN elapsed={0:N1}" -f $elapsed)
+                [void](Try-Trigger-ScreenIdleSpeech)
                 return
             }
-        }
-        if (Test-ScreenAwarenessQuietNow -Now $now) {
-            $script:ScreenAwarenessLastStatus = "23:00–08:00 静默时段，不主动搭话"
-            return
         }
 
         $config = Load-AiConfig
@@ -327,6 +399,8 @@ function Poll-ScreenGateJob {
         if (-not [string]::IsNullOrWhiteSpace($digest)) { $script:ScreenAwarenessLastHash = $digest }
         $script:ScreenAwarenessLastStatus = "看过：这次没有值得主动聊的点"
         Write-ScreenTrace ("GATE_NO reason={0}" -f $reason)
+        # 无趣不等于不能聊：如果画面已经连续 3 次没变且空闲聊天开着，改为按“画面久未变化”开口。
+        [void](Try-Trigger-ScreenIdleSpeech)
         return
     }
     if ([string]::IsNullOrWhiteSpace($topic)) { $topic = "屏幕上的内容" }
@@ -336,9 +410,14 @@ function Poll-ScreenGateJob {
         $script:ScreenAwarenessTodayDate = $now.ToString("yyyy-MM-dd")
         $script:ScreenAwarenessTodayCount = 0
     }
-    if ($script:ScreenAwarenessTodayCount -ge 6) { Write-ScreenTrace "GATE_DAILY_CAP"; return }
+    if ($script:ScreenAwarenessTodayCount -ge 6) {
+        Write-ScreenTrace "GATE_DAILY_CAP"
+        [void](Try-Trigger-ScreenIdleSpeech)
+        return
+    }
     if ($script:ScreenAwarenessLastSpokenAt -ne [DateTime]::MinValue -and ($now - $script:ScreenAwarenessLastSpokenAt).TotalMinutes -lt [double]$script:ScreenAwarenessCooldownMinutes) {
         Write-ScreenTrace "GATE_COOLDOWN_AFTER"
+        [void](Try-Trigger-ScreenIdleSpeech)
         return
     }
     if (Test-ScreenAwarenessQuietNow -Now $now) { return }
@@ -362,13 +441,16 @@ function Poll-ScreenGateJob {
         App = [string]$wrapper.App
         Title = [string]$wrapper.Title
     })
-    # 识屏话题入队即让空闲搭话/散步从此刻重新等 25–35 分钟，避免紧接着又开口。
+    # 有趣话题刚开口：本轮空闲计数归零；之后画面连续 3 次没变才轮到空闲聊天。
+    $script:ScreenAwarenessUnchangedCount = 0
+    $script:ScreenAwarenessStableIdleTriggered = $false
+    # 自动散步从此刻重新等 25–35 分钟，避免刚说完就走来走去。
     Schedule-NextAutoWalk
     Write-ScreenTrace ("GATE_YES topic={0} count={1}" -f $topic, $script:ScreenAwarenessTodayCount)
 }
 
 function Invoke-ScreenAwarenessCheck {
-    if (-not [bool]$script:ScreenAwarenessEnabled) { return }
+    if (-not (Test-ScreenMonitoringActive)) { return }
     if ($null -ne $script:ScreenAwarenessOcrJob -or $null -ne $script:ScreenAwarenessGateJob) { return }
     $now = Get-Date
     $interval = [Math]::Max(1, [Math]::Min(30, [int]$script:ScreenAwarenessIntervalMinutes))
@@ -394,7 +476,7 @@ function Invoke-ScreenAwarenessCheck {
 }
 
 function Update-ScreenAwarenessTimer {
-    if (-not [bool]$script:ScreenAwarenessEnabled) {
+    if (-not (Test-ScreenMonitoringActive)) {
         if ($null -ne $script:ScreenAwarenessTimer) { $script:ScreenAwarenessTimer.Stop() }
         return
     }
@@ -411,7 +493,7 @@ function Update-ScreenAwarenessTimer {
 function Restart-ScreenAwarenessFromSettings {
     param([bool]$ResetSchedule = $false)
     if ($null -eq $script:ScreenAwarenessTimer) { return }
-    if (-not [bool]$script:ScreenAwarenessEnabled) {
+    if (-not (Test-ScreenMonitoringActive)) {
         $script:ScreenAwarenessTimer.Stop()
         Stop-ScreenAwarenessJobs
         $script:ScreenAwarenessNextCheckAt = [DateTime]::MaxValue
@@ -425,19 +507,21 @@ function Restart-ScreenAwarenessFromSettings {
     }
     $interval = [Math]::Max(1, [Math]::Min(30, [int]$script:ScreenAwarenessIntervalMinutes))
     if ($ResetSchedule -or $script:ScreenAwarenessNextCheckAt -eq [DateTime]::MaxValue) {
+        Reset-ScreenIdleObservationState
         $script:ScreenAwarenessNextCheckAt = (Get-Date).AddSeconds(12)
     }
     if (-not $script:ScreenAwarenessTimer.Enabled) { $script:ScreenAwarenessTimer.Start() }
-    Write-ScreenTrace ("ENABLED interval={0} cooldown={1}" -f $interval, $script:ScreenAwarenessCooldownMinutes)
+    Write-ScreenTrace ("ENABLED interval={0} cooldown={1} screen={2} idle={3}" -f $interval, $script:ScreenAwarenessCooldownMinutes, [bool]$script:ScreenAwarenessEnabled, [bool]$script:IdleSpeechEnabled)
 }
 
 function Initialize-ScreenAwareness {
-    if ([bool]$script:ScreenAwarenessEnabled) {
+    Reset-ScreenIdleObservationState
+    if (Test-ScreenMonitoringActive) {
         $script:ScreenAwarenessTodayDate = (Get-Date).ToString("yyyy-MM-dd")
         $interval = [Math]::Max(1, [Math]::Min(30, [int]$script:ScreenAwarenessIntervalMinutes))
         $script:ScreenAwarenessNextCheckAt = (Get-Date).AddMinutes($interval)
         $script:ScreenAwarenessTimer.Start()
-        Write-ScreenTrace ("INIT enabled interval={0} cooldown={1}" -f $interval, $script:ScreenAwarenessCooldownMinutes)
+        Write-ScreenTrace ("INIT enabled interval={0} cooldown={1} screen={2} idle={3}" -f $interval, $script:ScreenAwarenessCooldownMinutes, [bool]$script:ScreenAwarenessEnabled, [bool]$script:IdleSpeechEnabled)
     }
     else {
         $script:ScreenAwarenessTimer.Stop()

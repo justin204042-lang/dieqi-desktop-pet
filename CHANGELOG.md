@@ -1,5 +1,31 @@
 # 更新日志
 
+## v2.3.0 — 2026-12-21
+
+### 新增：DeepSeek 官方联网搜索（默认开启）
+- 普通聊天主请求声明 DeepSeek 官方服务端工具 `tools: [{"type":"deepseek_web_search"}]`（顶层字段）；是否搜索由模型判断（不强制 `tool_choice`，官方不允许）。仅 DeepSeek 官方 `api.deepseek.com` + `deepseek-flash` + **显式** `thinking.type = "disabled"` 时启用；其他地址/模型、缺少 thinking、`extraBody={}` 或开启思考时自动跳过并在设置页提示。`Load-AiConfig` 会剔除配置里原有的 `extraBody.tools/tool_choice`，所有后台 helper 不会误带工具。
+- 请求 system 带当前日期时间与搜索规则（天气/新闻/价格/版本/赛事等实时信息、不确定或不知道的事实优先先搜；普通闲聊直接答；不念网址）；本轮用户消息末尾附一条仅用于 API 的隐藏提醒，促使模型真的调用工具而非只说“我去查一下”，不写入聊天历史。
+- 总开关：设置 →「AI 与角色」→「允许联网搜索（DeepSeek 官方）」+ 右键「联网搜索」，默认开启；状态显示当前配置是否支持与今日已搜次数。当轮说「别搜 / 不用查 / 不要联网 / 别查」等，不附搜索工具并在 system 禁止联网。
+- 每日上限 30 次（按服务端实际搜索次数累计，跨天清零；`settings.json` 新增 `webSearchEnabled/webSearchDate/webSearchCount`，版本 16）。达到上限自动不带工具，状态栏提示“今日搜索已达上限，直接回答…”。
+- 自动重试一次：第一次带工具但未实际搜索，且回复出现“没听过/不知道/没查到/不确定”等，或用户问的是天气/新闻/价格/版本/赛事/最新等实时问题（即使回答肯定），则把第一版作为临时 assistant 消息并追加系统提示，要求实际搜索后重答；第一版不显示、不写历史；重试失败退回第一版。仍不保证 100% 触发。
+- 来源展示：`chat_request.py` 解析 `message.annotations[].url_citation`（最多 5 条，按 URL 去重）；模型搜索但未附引用角标时回退到 `server_tool_calls[].calls[].sources`。来源作为“参考来源”小块只显示在聊天窗口，不进入台词、语音或 `chat-history.json`；重新打开聊天窗口不保留。`chat_request.py` 同时返回 `searchCount`（`usage.server_tool_use`）。
+- 后台隔离：动作分类、翻译、记忆整理、提醒规划、识屏门控、空闲/情境发言等请求不带 tools；只有普通聊天可以联网。
+
+### 重做：空闲聊天改为「连续 3 次识屏画面没变」触发
+- 彻底移除按时间间隔/自动散步排期触发空闲聊天：`AutoWalkTimer` 现在只负责「空闲时自动散步」；`Send-IdleSpeech` 不再被 `NextAutoWalkAt` 调用。
+- `screen-awareness.ps1` 新增独立观察状态：每次 OCR 摘要更新 `ScreenAwarenessLastObservedHash` 与连续计数；第 1 次建立基线，连续第 3 次仍是同一画面即触发一次 `idle` 情境发言。同一静止画面只触发一次；画面文字变化后重新计数；识屏“有趣内容”搭话后空闲计数清零。
+- 两个开关真正独立：只要「识屏主动聊天」或「空闲时主动说话」任一开启就本地识屏、都关才不读屏；只开空闲时只在本机比较摘要，不把屏幕文字交给 AI 做兴趣判断；只开识屏时不会因画面不变开口。两者仍共用发言队列避免同时开口，但空闲不再占用识屏冷却/每日次数，识屏话题也不再顺延空闲下一轮。
+- **默认值/隐私**：新装（无 `settings.json`）时「识屏主动聊天」与「空闲时主动说话」都默认关闭，不再未经同意读屏；升级用户保留 `idleSpeech` 原值（本机用户为开，仍启用；触发条件改为连续 3 次无变化）。测试新增“全新启动默认均关闭”。
+- 23:00–08:00 静默、聊天/设置/气泡/语音/门控忙碌时让路、门控失败/忙碌重试等原有可靠性规则保留；门控判定“无趣”但画面已连续 3 次没变时，若空闲开着则回退触发空闲。设置窗/右键状态文案说明新规则与共用识屏的边界。
+
+### 修复：语音说话停顿/标点被清空（来自另一会话的本地改动，随本版发布）
+- `app/voice-lite/tts_server.py`：`clean_text` 只删除汉字，保留假名和标点，让 Piper 能按标点断句；合成改用 `SynthesisConfig(sentence_silence=0.45, noise_scale=0.6, noise_w_scale=0.35)`，句间有约 0.45 秒停顿并降低时长随机抖动。`VoiceSmokeTest`、`IdleSpeechSmokeTest` 通过。
+
+### 设置 / 文档 / 测试
+- 设置窗「AI 与角色」新增联网搜索总开关、状态和说明；右键新增「联网搜索」。`settings.json` 版本 15 → 16，兼容读取 12–16；旧用户设置升级后搜索默认开启。
+- 新增离线 `WebSearchTest`（28 项）与真实 AI `WebSearchSmokeTest`（真实搜索 → 来源展示且不入历史/台词 → 说「别搜」后搜索次数不再增加）；`ScreenAwarenessTest` 29 → 43 项；`ActionSmokeTest` 更新计时器/默认值/设置窗断言。`tests\run-tests.ps1 -IncludeVoice` 共 **19/19 PASS**。
+- README、使用说明、测试说明同步更新；`使用说明.md` 版本 2.3.0。
+
 ## v2.2.1 — 2026-12-20
 
 ### 修复：空闲随机动作“3 分钟没反应”

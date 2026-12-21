@@ -6,9 +6,9 @@
 pwsh -NoProfile -File .\tests\run-tests.ps1 -IncludeVoice
 ```
 
-- 默认运行（16 项）：ActionCatalogTest、ActionDirectiveTest、ActionSmokeTest、EmptyStateSmokeTest、CommandParseTest、ContextSpeechTest、MemoryTest、AssistantPlanTest、ScreenAwarenessTest、SmokeTest、SettingsSmokeTest、TodoSmokeTest、ReminderSmokeTest、DialogSmokeTest、CountdownBubbleSmokeTest、MemoryManagerSmokeTest。
+- 默认运行（17 项）：ActionCatalogTest、ActionDirectiveTest、ActionSmokeTest、EmptyStateSmokeTest、CommandParseTest、ContextSpeechTest、MemoryTest、AssistantPlanTest、ScreenAwarenessTest、WebSearchTest、SmokeTest、SettingsSmokeTest、TodoSmokeTest、ReminderSmokeTest、DialogSmokeTest、CountdownBubbleSmokeTest、MemoryManagerSmokeTest。
 - `-IncludeVoice` 追加 VoiceSmokeTest、IdleSpeechSmokeTest（会真实启动本地语音服务并合成 WAV）。
-- `-IncludeLive` 追加 ConversationSmokeTest、QuickChatSmokeTest（会调用真实 AI 接口、消耗少量额度；需要本机 `%LOCALAPPDATA%\DieqiDesktopPet\config` 已配置 Key，不会打印 Key）。
+- `-IncludeLive` 追加 ConversationSmokeTest、QuickChatSmokeTest、WebSearchSmokeTest（会调用真实 AI 接口、消耗少量额度；需要本机 `%LOCALAPPDATA%\DieqiDesktopPet\config` 已配置 Key，不会打印 Key）。
 
 所有非 live 测试由 `-DataDirectory` 指向 `tests\.test-data`；主脚本在检测到测试开关且未指定数据目录时也会自动使用 `app\voice-runtime\smoke-settings\test-data`，不会改写正式设置/提醒/聊天记录。live 测试使用真实配置读取 API Key，但聊天记录写入 `app\voice-runtime\smoke-settings`，并在结束时停止语音服务。
 
@@ -18,7 +18,7 @@ pwsh -NoProfile -File .\tests\run-tests.ps1 -IncludeVoice
 |---|---|
 | ActionCatalogTest | 动态发现全部 17 套动作；新增临时目录会自动进入 AI 清单、默认启用随机/AI，移除后恢复；不硬编码数量 |
 | ActionDirectiveTest | 标准 `[[action:id]]`、中文动作名/别名、全角方括号、行首/行尾、未知动作忽略、JSON action 字段；标记不进入 `zh/en` |
-| ActionSmokeTest | 通过反射触发 OnDoubleClick 验证双击切换；临时动作播放/回退；待机随机只选合法动作、到点自动播放并回待机；**基础动作为微笑时也自动随机播放并回到微笑**；**v2.2.1：真实 IdleActionTimer 走 DoEvents 到点触发；快捷输入悬停中仍播放；切换基础动作不重置排期；普通提示气泡短延后/主动气泡让路**；默认 3 分钟排期、关闭后不播放；真实打开设置窗，切换开关/填 7 分钟/保存并校验 settings.json；AI 标记与气泡时序：气泡可见后才播 `shy`，标记不泄漏进气泡与聊天历史；语音关闭时仍触发 |
+| ActionSmokeTest | 通过反射触发 OnDoubleClick 验证双击切换；临时动作播放/回退；待机随机只选合法动作、到点自动播放并回待机；**基础动作为微笑时也自动随机播放并回到微笑**；**v2.2.1：真实 IdleActionTimer 走 DoEvents 到点触发；快捷输入悬停中仍播放；切换基础动作不重置排期；普通提示气泡短延后/主动气泡让路**；**v2.3.0：AutoWalkTimer 不再按时间触发空闲聊天，只负责自动散步；设置窗新增联网搜索总开关与状态、空闲聊天新规则说明、保存后 settings.version=16/webSearchEnabled**；默认 3 分钟排期、关闭后不播放；AI 标记与气泡时序；语音关闭时仍触发 |
 | EmptyStateSmokeTest | 真实 WinForms 打开“待办事项”“提醒”窗口并强制重绘空态插画；通过 UI 线程异常钩子断言无 `ThreadException`（覆盖之前的 DrawCurve 参数类型报错） |
 | ContextSpeechTest | 离线 36 项：右键一级菜单新结构（含记忆入口与识屏开关）；11 种情境提示词包含时间/内容/时长等事实且要求双语；指令确认与到点只进入 AI 队列，不直接弹旧纯中文气泡、不写预置助手文案；提醒/倒计时本地立即生效；不再预生成 en/audio；断网时到点/确认只给中性系统通知，开场保持安静 |
 | IdleSpeechSmokeTest | 空闲主动说话先进入 AI 情境队列；注入一条合成结果走真实 Piper 语音 + 双语气泡；不追加聊天历史 |
@@ -45,7 +45,7 @@ pwsh -NoProfile -STA -ExecutionPolicy Bypass -File .\app\dieqi-pet.ps1 -Interact
 |---|---|
 | MemoryTest | 28 项：长期记忆添加/去重/更新/删除/持久化/禁用、类别推断、提示词注入、明确记住/忘掉指令（含“记住以后叫我阿哲”）、近似匹配、后台抽取 add/update/remove 与去重、不写敏感/不加重复 |
 | AssistantPlanTest | 29 项：提醒意图识别、规划提示词带当前时间/待提醒列表、合成 create/delete/clarify/past 的本地执行与落盘、不存在的 id 不误删、删除确认/找不到提示（区分问时间与找不到）、过期提醒启动只标 expired 不顺延、开场说明、不重复报告、到点只触发一次、重启保持 fired |
-| ScreenAwarenessTest | **29 项（v2.2.1）**：默认关闭、摘要去重、23:00–08:00 静默与下个检查点、**真实 Windows OCR 图片识字**、异步 OCR 调用链/临时文件清理、门控提示词包含 OCR/应用/长期喜好并声明不可信外部数据、忙碌退让、识屏 OCR/门控/话题生成时空闲对话与散步让路、空闲搭话共享冷却、识屏入队后空闲顺延、有意思才入队、冷却内不重复、无趣不打扰、**门控忙碌/失败不烧哈希并安排重试、字符串 `"false"` 不误判、跨午夜清零次数**、关闭后丢弃 |
+| ScreenAwarenessTest | **43 项（v2.3.0）**：默认关闭、摘要去重、23:00–08:00 静默与下个检查点、真实 Windows OCR 图片识字、异步 OCR 调用链/临时文件清理、门控提示词包含 OCR/应用/长期喜好并声明不可信外部数据、忙碌退让、识屏 OCR/门控/话题生成时空闲对话与散步让路、**空闲聊天改为连续 3 次无变化触发（第 1 次基线、第 2 次计数、第 3 次触发；同屏只触发一次；画面变化重置；关闭空闲不触发；只开识屏/只开空闲的监控开关独立；设置窗打开/忙碌时不触发且约 15 秒后重试）**、空闲搭话不占识屏冷却/次数、识屏话题开口后空闲计数清零、**门控无趣但连续 3 次无变化时回退空闲触发**、有意思才入队、冷却内不重复、无趣不打扰、门控忙碌/失败不烧哈希并安排重试、字符串 `"false"` 不误判、跨午夜清零次数、关闭后丢弃 |
 | MemoryManagerSmokeTest | 真实打开「记忆与习惯」窗口（3 条数据、状态条、选中启用编辑/删除、空态）+ 真实弹窗添加/编辑/删除并校验 memory.json（覆盖占位符与 sender 修复） |
 | ActionSmokeTest（更新） | 除原动作断言外：设置窗为 6 页；记忆/识屏开关存在；识屏点开状态文字变开启；填间隔 5/冷却 25 保存；settings.json 含 memoryEnabled/screenAwarenessEnabled/间隔/冷却；识屏定时器启动 |
 
@@ -69,6 +69,13 @@ pwsh -NoProfile -STA -ExecutionPolicy Bypass -File .\app\dieqi-pet.ps1 -ScreenAw
 - **真实隔离运行**（`%TEMP%\dieqi-v221-live-idle-after`、`dieqi-v221-screen-live`）：3 分钟随机动作真实 PLAY/RESTORE trace；1 分钟识屏真实前台窗口 OCR（`chars=40`）→ 门控 YES → 双语 `screen_interest` → TTS wav。证据见 `..\验收资料\蝶祈-v2.2.1-*`。
 - **模型切换**：`ai-config.json` 使用 `deepseek-flash` + `extraBody={"thinking":{"type":"disabled"}}`，真实 chat_request / 情境/门控调用不出现 `reasoning_content`；旧名 `deepseek-chat` 已在本次切掉，安装程序模板同步更新。
 
+## v2.3.0 新增验证
+
+- **DeepSeek 联网搜索（`WebSearchTest`，离线）**：官方 `deepseek-flash` + 关闭思考才启用；非官方地址/其他模型/开启思考自动跳过；「别搜 / 不用查 / 不要联网」当轮跳过且普通聊天不误判；每日 30 次上限/跨天清零/持久化；实时问题识别与普通闲聊区分；没搜却回答“不知道/没听过”或实时问题不搜就答时自动重试一次；已搜过/未启用/已重试不再重试；payload 中 `extraBody.tools` 为 `deepseek_web_search` 且覆盖冲突项、不强制 `tool_choice`、非主请求不带 tools；规则/日期/来源提示包含当前日期、实时优先、普通闲聊直接答、不念网址、来源只在聊天窗口显示。
+- **真实联网搜索（`WebSearchSmokeTest`）**：用真实 DeepSeek 配置在隔离数据目录聊“今天上海的天气怎么样？”；断言实际 `WebSearchCount>0`、聊天窗口出现“参考来源”与 URL、聊天历史/台词不包含来源 URL；随后发“别搜，今天北京的天气怎么样？”，断言搜索次数不再增加。人工联调日志见 `..\验收资料\蝶祈-v2.3.0-*`。
+- **真实语音停顿修复**：`app\voice-lite\tts_server.py` 保留假名/标点交 Piper 断句，`SynthesisConfig.sentence_silence=0.45`，`noise_scale=0.6`、`noise_w_scale=0.35`；`VoiceSmokeTest`、`IdleSpeechSmokeTest` 通过。
+- **空闲重做**：`ScreenAwarenessTest` 从 29 项增至 43 项（新增 14 项连续无变化/忙碌退让断言）；`ActionSmokeTest` 将原“到点触发空闲聊天”改为验证 AutoWalkTimer 只散步、不产生空闲台词，并新增“全新启动默认均关闭”；`tests\run-tests.ps1 -IncludeVoice` 共 19 项全部 PASS。
+
 ## 真实 AI 动作联调
 
 ```powershell
@@ -84,11 +91,13 @@ Remove-Item Env:DIEQI_CHAT_SMOKE_PROMPT, Env:DIEQI_CHAT_SMOKE_EXPECT_ACTION
 ## 手工检查建议（每次大改版）
 
 - 双击桌宠 3 次，确认依次切换动作、画面无黑底/裁切、重新启动后仍保持所选动作。
-- 右键菜单检查：一级项顺序为「和我说话… / 记忆与习惯… / 待办事项… / 提醒… / 倒计时…」→ 动作/桌宠行为（含「识屏主动聊天」开关）→「设置… / 声音」→ 外观 → 系统；不再出现「AI 接口设置」。
+- 右键菜单检查：一级项顺序为「和我说话… / 记忆与习惯… / 待办事项… / 提醒… / 倒计时…」→ 动作/桌宠行为（含「识屏主动聊天」「联网搜索」等开关）→「设置… / 声音」→ 外观 → 系统；不再出现「AI 接口设置」。
 - 打开「设置…」：标题与右上角版本应与 `app\VERSION` 一致；6 页分别为 AI 与角色 / 语言与输出 / 行为与提醒 / 记忆与识屏 / 声音与存储 / 高级参数；没有「提示词 · 回应 · 文案」与语音库入口；改一个开关后点取消，确认运行状态不变。
 - 「记忆与习惯…」：添加一条、编辑、删除、清空；重启后仍保留；聊天说“记住：我不吃香菜”后立即出现并确认；关闭长期记忆后确认不再注入。
 - 口语“明天晚上十一点提醒我睡觉”：确认提醒列表出现明天 23:00 / 睡觉；再说“把…删掉”确认消失；手改 reminders.json 放一条昨天 pending 后重启：应显示「已过期」且开场说明，不补发、不改到今天/明天。
-- 开启「识屏主动聊天」，在浏览器打开与长期兴趣明显相关的内容，等待一次检查（间隔/冷却按设置）；确认只在有意思时主动搭话；关闭后不再读取；锁屏/聊天/夜间不主动。
+- 开启「识屏主动聊天」，在浏览器打开与长期兴趣明显相关的内容，等待一次检查（间隔/冷却按设置）；确认只在有意思时主动搭话；关闭后不再做兴趣判断；锁屏/聊天/夜间不主动。
+- v2.3.0 空闲聊天：只开「空闲时主动说话」，在浏览器保持同一页面不动；按间隔检查，连续 3 次画面没变应主动搭话一次；同一页面继续不动不会再有第二句；切换页面后重新计数；关闭空闲后不再因画面不变搭话；只开「识屏主动聊天」时画面不变不会触发空闲。
+- v2.3.0 联网搜索：普通聊天问“今天上海的天气怎么样？/最近有什么新闻？”，确认回复基于搜索、聊天窗口出现“参考来源”；说“别搜，今天天气怎么样？”确认不再搜索；设置 →「AI 与角色」关闭「允许联网搜索」或右键「联网搜索」后不再联网；问“今天好累啊，陪我聊会儿”不应搜索。
 - v2.2.1：把鼠标停在桌宠上出现快捷输入条并保持不动，等随机动作到点仍应播放；双击改变基础动作后既有倒计时不重置；出现普通提示气泡后约 15 秒内应补上空闲搭话。
 - v2.2.1：同时打开空闲主动说话与识屏，等两者都到点：不应同时两句；识屏 OCR/门控时先让识屏完成；识屏说完后空闲轮次顺延；聊天/设置打开时识屏延后 15 秒再试。
 - 在设置里打开提醒弹窗，填一个 1–2 分钟后的提醒并创建：确认气泡应显示日语原文 + 中文并朗读，而不是旧的纯中文“已设置提醒…（语音生成中）”；倒计时弹窗同理。
