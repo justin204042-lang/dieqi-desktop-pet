@@ -969,8 +969,8 @@ function Get-DefaultPetProfile {
 {
   "name": "蝶祈",
   "appTitle": "蝶祈桌宠",
-  "version": "2.3.0",
-  "versionLabel": "v2.3.0",
+  "version": "2.4.0",
+  "versionLabel": "v2.4.0",
   "dataDirectory": "DieqiDesktopPet",
   "tempFilePrefix": "dieqi",
   "voicePort": 9881,
@@ -1512,9 +1512,16 @@ $script:WebSearchDate = ""
 $script:WebSearchCount = 0
 $script:StartupExpiredReminders = @()
 $script:MemoryManagerWindow = $null
-$script:MemoryListView = $null
-$script:MemoryEmptyState = $null
-$script:MemoryStatusLabel = $null
+$script:MemoryTextBox = $null
+$script:MemoryInfoLabel = $null
+$script:MemoryHintLabel = $null
+$script:MemorySaveButton = $null
+$script:MemoryReloadButton = $null
+$script:MemoryClearButton = $null
+$script:MemoryCloseButton = $null
+$script:MemoryEditorDirty = $false
+$script:MemoryBackgroundPending = $false
+$script:MemoryEditorLoading = $false
 $script:MemoryListUpdating = $false
 $script:TodoBubbleForm = $null
 $script:TodoBubbleLabel = $null
@@ -2080,7 +2087,8 @@ function Load-ChatHistory {
     try {
         if (Test-Path -LiteralPath $script:ChatHistoryPath) {
             $data = Get-Content -Raw -LiteralPath $script:ChatHistoryPath | ConvertFrom-Json
-            $script:ChatHistory = @($data)
+            # chat-history.json 只保留最近 200 条消息（用户/助手/主动搭话都算一条）。
+            $script:ChatHistory = @($data | Select-Object -Last 200)
             return
         }
     }
@@ -2092,8 +2100,9 @@ function Load-ChatHistory {
 
 function Save-ChatHistory {
     [System.IO.Directory]::CreateDirectory($script:SettingsDirectory) | Out-Null
-    $recent = @($script:ChatHistory | Select-Object -Last 200)
-    $recent | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $script:ChatHistoryPath -Encoding UTF8
+    # 文件与运行时内存都只保留最近 200 条，避免无限增长；AI 每次仍只取最近 historyLimit 条。
+    $script:ChatHistory = @($script:ChatHistory | Select-Object -Last 200)
+    $script:ChatHistory | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $script:ChatHistoryPath -Encoding UTF8
 }
 
 function Get-JsonObject {
@@ -2445,6 +2454,51 @@ $script:Theme = @{
     DangerText = [System.Drawing.Color]::FromArgb(231, 210, 200)
 }
 
+# 开关状态统一用「开 / 关」显示，设置窗顶部汇总、每个开关右侧徽标和右键菜单都会用到。
+function Get-OnOffWord {
+    param([bool]$Enabled)
+    if ($Enabled) { return "开" }
+    return "关"
+}
+
+function Get-ToggleUiChecked {
+    param([object]$Control, [bool]$Fallback = $false)
+    if ($null -ne $Control -and $null -ne $Control.Tag) {
+        try { return [bool]$Control.Tag.Checked } catch { }
+    }
+    return $Fallback
+}
+
+function Update-SettingsStatusSummary {
+    $ui = $script:SettingsUi
+    if ($null -eq $ui -or $null -eq $ui.StatusSummaryLabel -or $ui.StatusSummaryLabel.IsDisposed) { return }
+    $topmost = $false
+    try { if ($null -ne $script:Form) { $topmost = [bool]$script:Form.TopMost } } catch { }
+    $parts = @(
+        "空闲对话：$(Get-OnOffWord (Get-ToggleUiChecked $ui.IdleSpeechCheck ([bool]$script:IdleSpeechEnabled)))",
+        "识屏聊天：$(Get-OnOffWord (Get-ToggleUiChecked $ui.ScreenCheck ([bool]$script:ScreenAwarenessEnabled)))",
+        "联网搜索：$(Get-OnOffWord (Get-ToggleUiChecked $ui.WebSearchCheck ([bool]$script:WebSearchEnabled)))",
+        "自动散步：$(Get-OnOffWord (Get-ToggleUiChecked $ui.AutoWalkCheck ([bool]$script:AutoWalkEnabled)))",
+        "随机动作：$(Get-OnOffWord (Get-ToggleUiChecked $ui.IdleActionRandomCheck ([bool]$script:IdleActionRandomEnabled)))",
+        "语音：$(Get-OnOffWord (Get-ToggleUiChecked $ui.VoiceCheck ([bool]$script:VoiceEnabled)))",
+        "长期记忆：$(Get-OnOffWord (Get-ToggleUiChecked $ui.MemoryCheck ([bool]$script:MemoryEnabled)))",
+        "早晨问候：$(Get-OnOffWord (Get-ToggleUiChecked $ui.MorningCheck ([bool]$script:MorningReminderEnabled)))",
+        "深夜提醒：$(Get-OnOffWord (Get-ToggleUiChecked $ui.NightCheck ([bool]$script:NightReminderEnabled)))",
+        "置顶：$(Get-OnOffWord $topmost)"
+    )
+    $ui.StatusSummaryLabel.Text = "当前状态：" + ($parts -join " · ")
+}
+
+function Set-ToggleAccessibleState {
+    param([object]$Toggle)
+    if ($null -eq $Toggle -or $null -eq $Toggle.Tag) { return }
+    try {
+        $Toggle.AccessibleName = "$($Toggle.Tag.Text)，当前：$(Get-OnOffWord ([bool]$Toggle.Tag.Checked))"
+        $Toggle.AccessibleDescription = $(if ([bool]$Toggle.Tag.Checked) { "已开启" } else { "已关闭" })
+    }
+    catch { }
+}
+
 # 自绘开关（替代原生 CheckBox，消除 Windows 原生痕迹，自带状态反馈）
 function New-ToggleSwitch {
     param(
@@ -2462,6 +2516,7 @@ function New-ToggleSwitch {
         OnToggle = $OnToggle
         Text = $Text
     }
+    Set-ToggleAccessibleState -Toggle $toggle
 
     $toggle.Add_Paint({
         param($sender, $eventArgs)
@@ -2504,18 +2559,65 @@ function New-ToggleSwitch {
         finally {
             $knobBrush.Dispose()
         }
-        # 文字
-        $labelRect = [System.Drawing.RectangleF]::new($trackW + 10, 0, $w - $trackW - 10, $h)
+        # 文字（右侧预留「当前：开/关」徽标，保证每个开关都能一眼看出状态）
+        $badgeW = 64
+        $badgeH = 20
+        $badgeX = [Math]::Max($trackW + 8, $w - $badgeW - 2)
+        $badgeY = [int](($h - $badgeH) / 2)
+        $labelWidth = [Math]::Max(24, $badgeX - $trackW - 16)
+        $labelRect = [System.Drawing.RectangleF]::new($trackW + 10, 0, $labelWidth, $h)
         $textBrush = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(241, 236, 224))
         $fmt = [System.Drawing.StringFormat]::new()
         $fmt.LineAlignment = [System.Drawing.StringAlignment]::Center
         $fmt.Alignment = [System.Drawing.StringAlignment]::Near
+        $fmt.Trimming = [System.Drawing.StringTrimming]::EllipsisCharacter
+        $fmt.FormatFlags = [System.Drawing.StringFormatFlags]::NoWrap
         try {
             $g.DrawString([string]$state.Text, [System.Drawing.Font]::new("Microsoft YaHei UI", 9), $textBrush, $labelRect, $fmt)
         }
         finally {
             $textBrush.Dispose()
             $fmt.Dispose()
+        }
+        # 状态徽标：开=绿色描边/绿字，关=灰绿描边/灰字。
+        $badgePath = [System.Drawing.Drawing2D.GraphicsPath]::new()
+        try {
+            $r = 7
+            $d = $r * 2
+            $badgePath.AddArc($badgeX, $badgeY, $d, $d, 180, 90)
+            $badgePath.AddArc($badgeX + $badgeW - $d, $badgeY, $d, $d, 270, 90)
+            $badgePath.AddArc($badgeX + $badgeW - $d, $badgeY + $badgeH - $d, $d, $d, 0, 90)
+            $badgePath.AddArc($badgeX, $badgeY + $badgeH - $d, $d, $d, 90, 90)
+            $badgePath.CloseFigure()
+            if ($state.Checked) {
+                $badgeBack = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(40, 68, 53))
+                $badgePen = [System.Drawing.Pen]::new([System.Drawing.Color]::FromArgb(96, 148, 116), 1)
+                $badgeText = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(150, 206, 170))
+            }
+            else {
+                $badgeBack = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(33, 44, 38))
+                $badgePen = [System.Drawing.Pen]::new([System.Drawing.Color]::FromArgb(62, 78, 68), 1)
+                $badgeText = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(156, 148, 128))
+            }
+            $badgeFmt = [System.Drawing.StringFormat]::new()
+            $badgeRect = [System.Drawing.RectangleF]::new($badgeX, $badgeY, $badgeW, $badgeH)
+            $badgeFmt.Alignment = [System.Drawing.StringAlignment]::Center
+            $badgeFmt.LineAlignment = [System.Drawing.StringAlignment]::Center
+            $badgeFmt.FormatFlags = [System.Drawing.StringFormatFlags]::NoWrap
+            try {
+                $g.FillPath($badgeBack, $badgePath)
+                $g.DrawPath($badgePen, $badgePath)
+                $g.DrawString("当前：$(Get-OnOffWord ([bool]$state.Checked))", [System.Drawing.Font]::new("Microsoft YaHei UI", 8), $badgeText, $badgeRect, $badgeFmt)
+            }
+            finally {
+                $badgeBack.Dispose()
+                $badgePen.Dispose()
+                $badgeText.Dispose()
+                $badgeFmt.Dispose()
+            }
+        }
+        finally {
+            $badgePath.Dispose()
         }
     })
 
@@ -2524,9 +2626,11 @@ function New-ToggleSwitch {
         $state = $sender.Tag
         $state.Checked = -not $state.Checked
         $sender.Invalidate()
+        Set-ToggleAccessibleState -Toggle $sender
         if ($null -ne $state.OnToggle) {
             & $state.OnToggle $state.Checked
         }
+        Update-SettingsStatusSummary
     })
 
     $toggle.Width = 200
@@ -3936,13 +4040,13 @@ function Show-AiSettingsDialog {
     $memoryStateLabel = New-Label $(if ($script:MemoryEnabled) { "开启 · 聊天中自动记住偏好与习惯，也会在对话里自然参考" } else { "关闭 · 不自动记住，也不会把长期记忆发给 AI" })
     $memoryStateLabel.Location = [System.Drawing.Point]::new(24, 84)
     $memoryStateLabel.ForeColor = $(if ($script:MemoryEnabled) { $script:Theme.GreenBright } else { $script:Theme.TextFaint })
-    $memoryNote = New-SettingsNote -Text ("只管长期稳定的偏好、习惯、重要的人、目标与交流偏好；一次性的任务、提醒内容和敏感信息不会主动记。`r`n记忆只保存在本机 memory.json，可随时查看、修改、删除或清空；关闭后不再抽取，也不会注入对话。") -Width 800 -Height 50
+    $memoryNote = New-SettingsNote -Text ("只管长期稳定的偏好、习惯、重要的人、目标与交流偏好；一次性的任务、提醒内容和敏感信息不会主动记。`r`n普通聊完、识屏主动搭话或空闲搭话后，蝶祈会自动整理值得记住的事；打开「记忆与习惯」能直接看到并改文字。记忆只保存在本机 memory.json；关闭后不再自动整理，也不会注入对话。") -Width 800 -Height 64
     $memoryNote.Location = [System.Drawing.Point]::new(24, 116)
-    $memoryManageButton = New-ThemeButton -Text "查看与管理记忆…" -Kind "Ghost" -Width 174 -Height 36
-    $memoryManageButton.Location = [System.Drawing.Point]::new(24, 178)
+    $memoryManageButton = New-ThemeButton -Text "查看和修改当前记忆…" -Kind "Ghost" -Width 186 -Height 36
+    $memoryManageButton.Location = [System.Drawing.Point]::new(24, 192)
 
     $screenTitle = New-SettingsSectionTitle "识屏主动聊天"
-    $screenTitle.Location = [System.Drawing.Point]::new(24, 248)
+    $screenTitle.Location = [System.Drawing.Point]::new(24, 258)
     $screenCheck = New-ToggleSwitch -Text "启用识屏主动聊天" -Checked $script:ScreenAwarenessEnabled -OnToggle {
         param([bool]$checked)
         $ui = $script:SettingsUi
@@ -3950,40 +4054,40 @@ function Show-AiSettingsDialog {
         $ui.ScreenStateLabel.Text = if ($checked) { "开启 · 发现真正有意思的点才主动搭话；23:00–08:00 静默" } else { "关闭 · 不因屏幕内容有意思而搭话（空闲聊天仍可能为判断画面变化而识屏）" }
         $ui.ScreenStateLabel.ForeColor = $(if ($checked) { $script:Theme.GreenBright } else { $script:Theme.TextFaint })
     }
-    $screenCheck.Location = [System.Drawing.Point]::new(24, 284)
+    $screenCheck.Location = [System.Drawing.Point]::new(24, 294)
     $screenCheck.Width = 400
     $screenStateLabel = New-Label $(if ($script:ScreenAwarenessEnabled) { "开启 · 发现真正有意思的点才主动搭话；23:00–08:00 静默" } else { "关闭 · 不因屏幕内容有意思而搭话（空闲聊天仍可能为判断画面变化而识屏）" })
-    $screenStateLabel.Location = [System.Drawing.Point]::new(24, 314)
+    $screenStateLabel.Location = [System.Drawing.Point]::new(24, 324)
     $screenStateLabel.ForeColor = $(if ($script:ScreenAwarenessEnabled) { $script:Theme.GreenBright } else { $script:Theme.TextFaint })
 
     $screenIntervalPrefix = New-Label "每"
-    $screenIntervalPrefix.Location = [System.Drawing.Point]::new(24, 360)
+    $screenIntervalPrefix.Location = [System.Drawing.Point]::new(24, 370)
     $screenIntervalPrefix.ForeColor = $script:Theme.TextDim
     $screenIntervalResult = New-ModernTextBox -Text ([string]$script:ScreenAwarenessIntervalMinutes) -Height 32
     $screenIntervalBox = $screenIntervalResult.TextBox
     $screenIntervalBox.MaxLength = 2
     $screenIntervalBox.TextAlign = [System.Windows.Forms.HorizontalAlignment]::Center
     $screenIntervalResult.Container.Size = [System.Drawing.Size]::new(54, 32)
-    $screenIntervalResult.Container.Location = [System.Drawing.Point]::new(48, 352)
+    $screenIntervalResult.Container.Location = [System.Drawing.Point]::new(48, 362)
     $screenIntervalUnit = New-Label "分钟用本地 OCR 看一次当前窗口（1–30 分钟）"
-    $screenIntervalUnit.Location = [System.Drawing.Point]::new(112, 360)
+    $screenIntervalUnit.Location = [System.Drawing.Point]::new(112, 370)
     $screenIntervalUnit.ForeColor = $script:Theme.TextDim
 
     $screenCooldownPrefix = New-Label "两次主动搭话至少间隔"
-    $screenCooldownPrefix.Location = [System.Drawing.Point]::new(24, 406)
+    $screenCooldownPrefix.Location = [System.Drawing.Point]::new(24, 416)
     $screenCooldownPrefix.ForeColor = $script:Theme.TextDim
     $screenCooldownResult = New-ModernTextBox -Text ([string]$script:ScreenAwarenessCooldownMinutes) -Height 32
     $screenCooldownBox = $screenCooldownResult.TextBox
     $screenCooldownBox.MaxLength = 3
     $screenCooldownBox.TextAlign = [System.Windows.Forms.HorizontalAlignment]::Center
     $screenCooldownResult.Container.Size = [System.Drawing.Size]::new(54, 32)
-    $screenCooldownResult.Container.Location = [System.Drawing.Point]::new(174, 398)
+    $screenCooldownResult.Container.Location = [System.Drawing.Point]::new(174, 408)
     $screenCooldownUnit = New-Label "分钟（5–180 分钟；每天最多主动 6 次）"
-    $screenCooldownUnit.Location = [System.Drawing.Point]::new(238, 406)
+    $screenCooldownUnit.Location = [System.Drawing.Point]::new(238, 416)
     $screenCooldownUnit.ForeColor = $script:Theme.TextDim
 
-    $screenNote = New-SettingsNote -Text ("只要「识屏主动聊天」或「空闲时主动说话」任一开启，就会按间隔只截当前前台窗口，用 Windows 自带 OCR 在本地识字；不保存截图、不保存 OCR 原文。`r`n识屏主动聊天：只有画面文字发生变化、且没到冷却/每日上限时，才把一小段文字交给 AI 判断是否值得聊；有意思才主动开口。空闲时主动说话：连续 3 次识屏都看到同一画面时主动找你聊天，不把画面交给 AI 判断兴趣。两个开关互不影响。`r`n密码管理器、聊天/邮箱、登录/支付/网银、浏览器无痕窗口等会自动跳过；23:00–08:00 不主动搭话。`r`n注意：仅在开启「识屏主动聊天」时，少量屏幕文字会发送给 AI 服务做兴趣判断（不写入聊天记录）；两个开关都关闭时完全不会读取屏幕。") -Width 820 -Height 190
-    $screenNote.Location = [System.Drawing.Point]::new(24, 452)
+    $screenNote = New-SettingsNote -Text ("只要「识屏主动聊天」或「空闲时主动说话」任一开启，就会按间隔只截当前前台窗口，用 Windows 自带 OCR 在本地识字；不保存截图、不保存 OCR 原文。`r`n识屏主动聊天：只有画面文字发生变化、且没到冷却/每日上限时，才把一小段文字交给 AI 判断是否值得聊；有意思才主动开口，并让 AI 从屏幕内容里整理值得长期记住的事。空闲时主动说话：连续 3 次识屏都看到同一画面时主动找你聊天，不把画面交给 AI 判断兴趣；只会用最近聊天记录做记忆整理，不发送 OCR 文字。两个开关互不影响。`r`n密码管理器、聊天/邮箱、登录/支付/网银、浏览器无痕窗口等会自动跳过；23:00–08:00 不主动搭话。`r`n注意：仅在开启「识屏主动聊天」时，少量屏幕文字会发送给 AI 服务做兴趣判断与记忆整理（OCR 原文不写入聊天记录，但提炼出的长期记忆会写入 memory.json）；两个开关都关闭时完全不会读取屏幕。") -Width 820 -Height 206
+    $screenNote.Location = [System.Drawing.Point]::new(24, 462)
 
     $memoryPage.Controls.AddRange(@(
         $memoryTitle, $memoryCheck, $memoryStateLabel, $memoryNote, $memoryManageButton,
@@ -4090,8 +4194,32 @@ function Show-AiSettingsDialog {
     $navHint.AutoSize = $true
     $navPanel.Controls.Add($navHint)
 
+    # 顶部「当前状态」汇总条：所有关键开关一眼可见（空闲对话、识屏聊天、联网搜索…），
+    # 在页内拨动开关时实时刷新；未保存前只反映当前界面选择，点保存后才写入设置。
+    $statusBar = [System.Windows.Forms.Panel]::new()
+    $statusBar.Dock = [System.Windows.Forms.DockStyle]::Top
+    $statusBar.Height = 38
+    $statusBar.BackColor = [System.Drawing.Color]::FromArgb(31, 45, 38)
+    $statusBar.Add_Paint({
+        param($sender, $eventArgs)
+        $pen = [System.Drawing.Pen]::new([System.Drawing.Color]::FromArgb(51, 73, 61), 1)
+        try { $eventArgs.Graphics.DrawLine($pen, 0, $sender.Height - 1, $sender.Width, $sender.Height - 1) }
+        finally { $pen.Dispose() }
+    })
+    $statusSummaryLabel = [System.Windows.Forms.Label]::new()
+    $statusSummaryLabel.Dock = [System.Windows.Forms.DockStyle]::Fill
+    $statusSummaryLabel.AutoSize = $false
+    $statusSummaryLabel.TextAlign = [System.Drawing.ContentAlignment]::MiddleLeft
+    $statusSummaryLabel.Padding = [System.Windows.Forms.Padding]::new(14, 0, 8, 0)
+    $statusSummaryLabel.Font = [System.Drawing.Font]::new("Microsoft YaHei UI", 8.75)
+    $statusSummaryLabel.ForeColor = [System.Drawing.Color]::FromArgb(214, 205, 185)
+    $statusSummaryLabel.BackColor = $statusBar.BackColor
+    $statusSummaryLabel.Text = "当前状态"
+    $statusBar.Controls.Add($statusSummaryLabel)
+
     $contentHost.Controls.Add($pageHost)
     $contentHost.Controls.Add($navPanel)
+    $contentHost.Controls.Add($statusBar)
 
     # ===== 底部操作区 =====
     $testButton = [System.Windows.Forms.Button]::new()
@@ -4153,8 +4281,10 @@ function Show-AiSettingsDialog {
         ScreenCooldownBox = $screenCooldownBox
         VoiceCheck = $voiceCheck
         VoiceModelLabel = $voiceModelLabel
+        StatusSummaryLabel = $statusSummaryLabel
         SaveButton = $saveButton
     }
+    Update-SettingsStatusSummary
     $startIndex = switch ($Page) {
         "language" { 1 }
         "behavior" { 2 }
@@ -5561,8 +5691,9 @@ function Get-ContextSpeechFacts {
             }
         }
     }
-    if (($Kind -eq "idle" -or $Kind -eq "opening") -and @($script:ChatHistory).Count -gt 0) {
-        $recent = @($script:ChatHistory | Select-Object -Last 6 | ForEach-Object {
+    if (($Kind -eq "idle" -or $Kind -eq "opening" -or $Kind -eq "screen_interest") -and @($script:ChatHistory).Count -gt 0) {
+        $recentLimit = if ($Kind -eq "screen_interest") { 4 } else { 6 }
+        $recent = @($script:ChatHistory | Select-Object -Last $recentLimit | ForEach-Object {
             $role = if ([string]$_.role -eq "user") { "用户" } else { "你" }
             $content = ([string]$_.content -replace '\s+', ' ').Trim()
             if ($content.Length -gt 160) { $content = $content.Substring(0, 160) + "…" }
@@ -5869,7 +6000,9 @@ function Poll-ContextSpeechJob {
 
 function Add-ContextSpeechToChatHistory {
     param([string]$Kind, [string]$Zh, [string]$En)
-    if ($Kind -notin @("reminder_confirm", "countdown_confirm", "reminder_missing", "command_unclear", "reminder_time_missing", "reminder_deleted", "reminder_not_found", "memory_saved", "memory_forgotten", "memory_not_found")) { return }
+    # 所有真正说出口的 AI 台词都算对话的一部分：空闲搭话、识屏搭话、开场/道别、
+    # 早晚问候、提醒/倒计时与记忆确认。这样用户接话时，AI 在最近聊天记录里能看到自己刚说过什么。
+    if ([string]::IsNullOrWhiteSpace($Kind)) { return }
     if ([string]::IsNullOrWhiteSpace($Zh) -and [string]::IsNullOrWhiteSpace($En)) { return }
     $content = if ((Get-PetLanguageMode) -eq "zh" -or [string]::IsNullOrWhiteSpace($En)) { $Zh } else { "$En`n（$Zh）" }
     if ([string]::IsNullOrWhiteSpace($content)) { return }
@@ -5877,6 +6010,7 @@ function Add-ContextSpeechToChatHistory {
         role = "assistant"
         content = $content
         timestamp = [DateTime]::UtcNow.ToString("o")
+        kind = [string]$Kind
     }
     try { Save-ChatHistory } catch { }
     if ($null -ne $script:ChatHistoryBox -and -not $script:ChatHistoryBox.IsDisposed) {
@@ -5905,6 +6039,13 @@ function Complete-ContextSpeechResult {
         }
         Write-ContextSpeechTrace ("OK kind={0} zhLen={1} enLen={2}" -f $Job.Kind, $zh.Length, $en.Length)
         Add-ContextSpeechToChatHistory -Kind ([string]$Job.Kind) -Zh $zh -En $en
+        # 主动搭话之后让蝶祈自己判断：这次识屏/空闲内容里有没有值得写进长期记忆的事。
+        # 普通聊天的记忆整理在回复完成后单独触发；这里只处理主动发言。
+        try {
+            $spokenForMemory = if (-not [string]::IsNullOrWhiteSpace($zh)) { $zh } else { $en }
+            Request-ProactiveMemoryExtraction -Kind ([string]$Job.Kind) -Data $Job.Data -AssistantText $spokenForMemory
+        }
+        catch { Write-MemoryTrace ("PROACTIVE_REQUEST_ERROR " + $_.Exception.Message) }
         if ($Job.Kind -eq "farewell") {
             $script:FarewellSpeechStarted = $true
         }
@@ -10032,6 +10173,14 @@ $contextMenu.Items.Add($exitItem) | Out-Null
 $contextMenu.Add_Opening({
     Note-Interaction
     $walkItem.Text = if ($script:IsWalking) { "停下散步" } else { "立即散步" }
+    # 右键菜单的每个开关都把当前状态写进标题，不能只靠一个可能看不清的勾。
+    $autoWalkItem.Text = "空闲时自动散步（当前：$(Get-OnOffWord ([bool]$script:AutoWalkEnabled))）"
+    $idleSpeechItem.Text = "空闲时主动说话（当前：$(Get-OnOffWord ([bool]$script:IdleSpeechEnabled))）"
+    $screenAwareItem.Text = "识屏主动聊天（当前：$(Get-OnOffWord ([bool]$script:ScreenAwarenessEnabled))）"
+    $webSearchItem.Text = "联网搜索（当前：$(Get-OnOffWord ([bool]$script:WebSearchEnabled))）"
+    $idleActionItem.Text = "空闲时随机播放动作（当前：$(Get-OnOffWord ([bool]$script:IdleActionRandomEnabled))）"
+    $topmostItem.Text = "始终置顶（当前：$(Get-OnOffWord ([bool]$script:Form.TopMost))）"
+    $voiceToggleItem.Text = "声音（当前：$(Get-OnOffWord ([bool]$script:VoiceEnabled))）"
     $autoWalkItem.Checked = $script:AutoWalkEnabled
     $idleSpeechItem.Checked = $script:IdleSpeechEnabled
     $screenAwareItem.Checked = $script:ScreenAwarenessEnabled
@@ -10509,7 +10658,11 @@ if ($InteractionSpeechSmokeTest) {
     $script:SettingsPath = Join-Path $script:SettingsDirectory "settings.json"
     $script:TodosPath = Join-Path $script:SettingsDirectory "todos.json"
     $script:RemindersPath = Join-Path $script:SettingsDirectory "reminders.json"
-    foreach ($path in @($script:SettingsPath, $script:ChatHistoryPath, $script:RemindersPath, $script:TodosPath)) {
+    $script:MemoryPath = Join-Path $script:SettingsDirectory "memory.json"
+    $script:Memory = @()
+    $script:MemoryLoaded = $true
+    $script:MemoryEnabled = $false
+    foreach ($path in @($script:SettingsPath, $script:ChatHistoryPath, $script:RemindersPath, $script:TodosPath, $script:MemoryPath)) {
         Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
     }
     $script:ChatHistory = @()
@@ -10596,7 +10749,8 @@ if ($InteractionSpeechSmokeTest) {
         $script:CountdownEndsAt = [DateTime]::Now.AddSeconds(-1)
         Check-Reminders
         & $waitSpeech "指令倒计时到点"
-        if (@($script:ChatHistory).Count -ne $historyBefore) { throw "倒计时到点不应追加聊天记录。" }
+        $lastSpoken = @($script:ChatHistory | Select-Object -Last 1)[0]
+        if (@($script:ChatHistory).Count -ne ($historyBefore + 1) -or [string]$lastSpoken.kind -ne "countdown_due") { throw "倒计时到点台词应写入聊天历史（kind=countdown_due）。" }
 
         # 2) 聊天指令：提醒确认 + 到点
         & $resetBubble
@@ -10610,7 +10764,8 @@ if ($InteractionSpeechSmokeTest) {
         $newReminders[0].fireDate = [DateTime]::Now.AddSeconds(-1).ToString("o")
         Check-Reminders
         & $waitSpeech "指令提醒到点"
-        if (@($script:ChatHistory).Count -ne $historyBefore) { throw "提醒到点不应追加聊天记录。" }
+        $lastSpoken = @($script:ChatHistory | Select-Object -Last 1)[0]
+        if (@($script:ChatHistory).Count -ne ($historyBefore + 1) -or [string]$lastSpoken.kind -ne "reminder_due") { throw "提醒到点台词应写入聊天历史（kind=reminder_due）。" }
 
         # 3) 界面倒计时弹窗：OK 后走 AI 确认
         & $resetBubble
@@ -10662,7 +10817,8 @@ if ($InteractionSpeechSmokeTest) {
         $script:CountdownEndsAt = [DateTime]::Now.AddSeconds(-1)
         Check-Reminders
         & $waitSpeech "界面倒计时到点"
-        if (@($script:ChatHistory).Count -ne $historyBefore) { throw "界面倒计时到点不应追加聊天记录。" }
+        $lastSpoken = @($script:ChatHistory | Select-Object -Last 1)[0]
+        if (@($script:ChatHistory).Count -ne ($historyBefore + 1) -or [string]$lastSpoken.kind -ne "countdown_due") { throw "界面倒计时到点台词应写入聊天历史（kind=countdown_due）。" }
 
         # 6) 界面提醒到点：AI 到点台词
         & $resetBubble
@@ -10672,7 +10828,8 @@ if ($InteractionSpeechSmokeTest) {
         $pendingReminder[0].fireDate = [DateTime]::Now.AddSeconds(-1).ToString("o")
         Check-Reminders
         & $waitSpeech "界面提醒到点"
-        if (@($script:ChatHistory).Count -ne $historyBefore) { throw "界面提醒到点不应追加聊天记录。" }
+        $lastSpoken = @($script:ChatHistory | Select-Object -Last 1)[0]
+        if (@($script:ChatHistory).Count -ne ($historyBefore + 1) -or [string]$lastSpoken.kind -ne "reminder_due") { throw "界面提醒到点台词应写入聊天历史（kind=reminder_due）。" }
 
         Write-Host "InteractionSpeechSmokeTest: PASS"
         Hide-SpeechBubble
@@ -10699,6 +10856,10 @@ if ($ContextSpeechSmokeTest) {
     $script:SettingsPath = Join-Path $script:SettingsDirectory "settings.json"
     $script:TodosPath = Join-Path $script:SettingsDirectory "todos.json"
     $script:RemindersPath = Join-Path $script:SettingsDirectory "reminders.json"
+    $script:MemoryPath = Join-Path $script:SettingsDirectory "memory.json"
+    $script:Memory = @()
+    $script:MemoryLoaded = $true
+    $script:MemoryEnabled = $false
     $script:AiConfig = Load-AiConfig
     Load-ChatHistory
     $script:VoiceEnabled = $false
@@ -10785,6 +10946,10 @@ if ($ConversationSmokeTest) {
     $script:SettingsPath = Join-Path $script:SettingsDirectory "settings.json"
     $script:TodosPath = Join-Path $script:SettingsDirectory "todos.json"
     $script:RemindersPath = Join-Path $script:SettingsDirectory "reminders.json"
+    $script:MemoryPath = Join-Path $script:SettingsDirectory "memory.json"
+    $script:Memory = @()
+    $script:MemoryLoaded = $true
+    $script:MemoryEnabled = $false
     $script:AiConfig = Load-AiConfig
     Load-VoiceLibrary
     Load-ChatHistory
@@ -10862,6 +11027,10 @@ if ($QuickChatSmokeTest) {
     $script:SettingsPath = Join-Path $script:SettingsDirectory "settings.json"
     $script:TodosPath = Join-Path $script:SettingsDirectory "todos.json"
     $script:RemindersPath = Join-Path $script:SettingsDirectory "reminders.json"
+    $script:MemoryPath = Join-Path $script:SettingsDirectory "memory.json"
+    $script:Memory = @()
+    $script:MemoryLoaded = $true
+    $script:MemoryEnabled = $false
     $script:AiConfig = Load-AiConfig
     Load-ChatHistory
     $script:VoiceEnabled = $false
@@ -10977,18 +11146,22 @@ if ($QuickChatSmokeTest) {
 
 if ($IdleSpeechSmokeTest) {
     # 空闲主动说话：验证“入队 AI 情境发言”，再注入一条合成结果走真实 TTS / 气泡链路。
-    # 不调用真实 AI，不碰正式数据；气泡必须双语，空闲搭话不追加到聊天历史。
+    # 不调用真实 AI，不碰正式数据；气泡必须双语，空闲搭话会写入聊天历史，用户接话时 AI 能看到。
     $script:SettingsDirectory = Join-Path $PSScriptRoot "voice-runtime\smoke-settings"
     [System.IO.Directory]::CreateDirectory($script:SettingsDirectory) | Out-Null
     $script:ChatHistoryPath = Join-Path $script:SettingsDirectory "chat-history.json"
     $script:SettingsPath = Join-Path $script:SettingsDirectory "settings.json"
     $script:TodosPath = Join-Path $script:SettingsDirectory "todos.json"
     $script:RemindersPath = Join-Path $script:SettingsDirectory "reminders.json"
+    $script:MemoryPath = Join-Path $script:SettingsDirectory "memory.json"
+    $script:Memory = @()
+    $script:MemoryLoaded = $true
     $script:AiConfig = Load-AiConfig
     Load-ChatHistory
     $script:ActiveVoiceModel = Get-VoiceModels | Select-Object -First 1
     $script:VoiceEnabled = $true
     $script:IdleSpeechEnabled = $true
+    $script:MemoryEnabled = $false
     $historyCount = @($script:ChatHistory).Count
     try { Hide-SpeechBubble } catch { }
     $script:ContextSpeechQueue.Clear()
@@ -11044,8 +11217,12 @@ if ($IdleSpeechSmokeTest) {
     if ($script:SpeechBubbleFullText -notmatch "原文" -or $script:SpeechBubbleFullText -notmatch "中文") {
         throw "Idle speech bubble was not bilingual."
     }
-    if (@($script:ChatHistory).Count -ne $historyCount) {
-        throw "Idle speech should not be appended to chat history."
+    if (@($script:ChatHistory).Count -ne ($historyCount + 1)) {
+        throw "Idle speech should be appended to chat history once."
+    }
+    $lastHistory = @($script:ChatHistory | Select-Object -Last 1)[0]
+    if ([string]$lastHistory.role -ne "assistant" -or [string]$lastHistory.content -notmatch '测试空闲台词' -or [string]$lastHistory.kind -ne "idle") {
+        throw "Idle speech was not recorded as an assistant idle turn."
     }
     Write-Host "Idle speech bubble verified."
     Write-Host "Idle speech reply: $($script:SpeechBubbleFullText)"
@@ -11161,6 +11338,25 @@ if ($ContextSpeechTest) {
         & $check "右键前五项为互动工具" ((@($menuTexts[0..4]) -join "|") -eq "和我说话…|记忆与习惯…|待办事项…|提醒…|倒计时…") (($menuTexts[0..4]) -join "|")
         & $check "右键提供识屏主动聊天开关" ($menuTexts -contains "识屏主动聊天")
         & $check "旧导入声音模型/清除聊天记忆不在右键" (-not ($menuTexts -contains "导入声音模型") -and -not ($menuTexts -contains "清除聊天记忆"))
+        # 打开右键菜单时，每个开关标题都动态带上「当前：开/关」。
+        $menuOpening = $contextMenu.GetType().GetMethod("OnOpening", [System.Reflection.BindingFlags]::Instance -bor [System.Reflection.BindingFlags]::NonPublic)
+        if ($null -ne $menuOpening) {
+            $menuOpening.Invoke($contextMenu, @([System.ComponentModel.CancelEventArgs]::new()))
+            $openedMenuTexts = @($contextMenu.Items | Where-Object { $_ -isnot [System.Windows.Forms.ToolStripSeparator] } | ForEach-Object { [string]$_.Text })
+            & $check "右键开关标题显示当前开/关状态" (@($openedMenuTexts | Where-Object { $_ -match '^空闲时主动说话（当前：[开关]）$' }).Count -eq 1 -and @($openedMenuTexts | Where-Object { $_ -match '^识屏主动聊天（当前：[开关]）$' }).Count -eq 1 -and @($openedMenuTexts | Where-Object { $_ -match '^联网搜索（当前：[开关]）$' }).Count -eq 1) (($openedMenuTexts | Where-Object { $_ -match '当前：' }) -join ' | ')
+        }
+        else {
+            & $check "右键可触发 Opening 以刷新开关状态" $false
+        }
+
+        # 主动发言写入历史后，下一轮普通聊天请求（最近 historyLimit 条）应包含当时那句台词。
+        $script:ChatHistory = @()
+        Add-ContextSpeechToChatHistory -Kind "idle" -Zh "我刚才说：窗外的风很温柔。" -En ""
+        Add-ContextSpeechToChatHistory -Kind "screen_interest" -Zh "这张图里的减字谱很有意思。" -En ""
+        Add-UserChatTurn -Text "你刚才说什么？"
+        $nextHistory = @($script:ChatHistory | Select-Object -Last 20 | ForEach-Object { [pscustomobject]@{ role = $_.role; content = $_.content } })
+        & $check "空闲/识屏主动台词会写入聊天记录" (@($script:ChatHistory | Where-Object { $_.role -eq 'assistant' -and ([string]$_.kind -eq 'idle' -or [string]$_.kind -eq 'screen_interest') }).Count -eq 2)
+        & $check "用户接话时下一轮普通聊天带上了主动台词" ($nextHistory.Count -eq 3 -and $nextHistory[0].role -eq 'assistant' -and [string]$nextHistory[0].content -match '窗外的风很温柔' -and $nextHistory[1].role -eq 'assistant' -and [string]$nextHistory[1].content -match '减字谱' -and $nextHistory[2].role -eq 'user')
 
         $msgs = @(Get-ContextSpeechMessages -Kind "reminder_confirm" -Data @{ Time = "20:30"; When = "今天 20:30（约 5 分钟后）"; Label = "喝水"; Source = "dialog" })
         & $check "情境提示词为 system + user 两条" ($msgs.Count -eq 2 -and $msgs[0].role -eq "system" -and $msgs[1].role -eq "user")
@@ -11914,10 +12110,13 @@ if ($ActionSmokeTest) {
         & $check "设置窗显示空闲聊天新规则说明" ($ui.IdleSpeechStateLabel.Text -match '画面久未变化|识屏聊天仍可独立工作|连续 3 次')
         & $check "设置窗显示联网搜索总开关与当前配置状态" ($null -ne $ui.WebSearchCheck -and [bool]$ui.WebSearchCheck.Tag.Checked -eq $true -and $ui.WebSearchStateLabel.Text -match '开启' -and $ui.WebSearchStateLabel.Text -match '联网')
         & $check "随机动作状态文字说明会回到当前基础动作" ($ui.IdleActionStateLabel.Text -match '开启' -and $ui.IdleActionStateLabel.Text -match '当前基础动作') "text=$($ui.IdleActionStateLabel.Text)"
+        & $check "设置窗顶部显示当前状态汇总" ($null -ne $ui.StatusSummaryLabel -and $ui.StatusSummaryLabel.Text -match '^当前状态：' -and $ui.StatusSummaryLabel.Text -match '空闲对话：关' -and $ui.StatusSummaryLabel.Text -match '识屏聊天：关' -and $ui.StatusSummaryLabel.Text -match '联网搜索：开' -and $ui.StatusSummaryLabel.Text -match '长期记忆：开') "text=$($ui.StatusSummaryLabel.Text)"
+        & $check "每个开关都带当前开/关文字（无障碍属性）" ($ui.IdleSpeechCheck.AccessibleName -match '当前：关' -and $ui.ScreenCheck.AccessibleName -match '当前：关' -and $ui.WebSearchCheck.AccessibleName -match '当前：开') "idle=$($ui.IdleSpeechCheck.AccessibleName)"
         $toggleOnClick = $ui.IdleActionRandomCheck.GetType().GetMethod("OnClick", [System.Reflection.BindingFlags]::Instance -bor [System.Reflection.BindingFlags]::NonPublic)
         $toggleOnClick.Invoke($ui.IdleActionRandomCheck, @([EventArgs]::Empty))
         [System.Windows.Forms.Application]::DoEvents()
         & $check "点击开关后状态文字变为关闭" ($ui.IdleActionStateLabel.Text -match '关闭') "text=$($ui.IdleActionStateLabel.Text)"
+        & $check "点击开关后顶部状态汇总同步变为关" ($ui.StatusSummaryLabel.Text -match '随机动作：关' -and $ui.IdleActionRandomCheck.AccessibleName -match '当前：关') "text=$($ui.StatusSummaryLabel.Text)"
         $toggleOnClick.Invoke($ui.WebSearchCheck, @([EventArgs]::Empty))
         [System.Windows.Forms.Application]::DoEvents()
         & $check "点击联网搜索开关后状态文字变为关闭" ($ui.WebSearchStateLabel.Text -match '关闭' -and -not [bool]$ui.WebSearchCheck.Tag.Checked) "text=$($ui.WebSearchStateLabel.Text)"
@@ -11927,6 +12126,7 @@ if ($ActionSmokeTest) {
         $toggleOnClick.Invoke($ui.ScreenCheck, @([EventArgs]::Empty))
         [System.Windows.Forms.Application]::DoEvents()
         & $check "点击识屏开关后状态文字变为开启" ($ui.ScreenStateLabel.Text -match '开启' -and [bool]$ui.ScreenCheck.Tag.Checked) "text=$($ui.ScreenStateLabel.Text)"
+        & $check "点击识屏开关后顶部状态汇总同步变为开" ($ui.StatusSummaryLabel.Text -match '识屏聊天：开' -and $ui.ScreenCheck.AccessibleName -match '当前：开') "text=$($ui.StatusSummaryLabel.Text)"
         $ui.ScreenIntervalBox.Text = "5"
         $ui.ScreenCooldownBox.Text = "25"
         $ui.IdleActionIntervalBox.Text = "7"

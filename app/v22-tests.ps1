@@ -173,6 +173,51 @@ if ($MemoryTest) {
         & $check "重启后从 memory.json 恢复记忆" (@($script:Memory).Count -eq 1 -and [string]$script:Memory[0].text -eq "通常晚上十一点半睡觉")
 
         & $check "设置项默认/保存字段含记忆开关" ($script:MemoryEnabled -eq $true)
+
+        # v2.4.0：记忆改成一块可直接编辑的文字；一行一条，空行/重复行忽略，旧条目未改时保留 id。
+        $beforeId = [string]$script:Memory[0].id
+        $setCount = Set-MemoryFromText -Text "喜欢喝无糖可乐`r`n`r`n通常晚上十一点半睡觉`r`n正在学习数字图像处理`r`n喜欢喝无糖可乐" -Source "manual"
+        & $check "整段文字保存为多条记忆（忽略空行/重复）" ($setCount -eq 3 -and @($script:Memory).Count -eq 3)
+        & $check "未改动的旧条目保存后保留 id" (@($script:Memory | Where-Object { [string]$_.id -eq $beforeId -and [string]$_.text -eq "通常晚上十一点半睡觉" }).Count -eq 1)
+        & $check "新写入的整段文字按内容推断类别" (@($script:Memory | Where-Object { [string]$_.text -eq "正在学习数字图像处理" -and [string]$_.category -eq "goal" }).Count -eq 1)
+        & $check "整段文字保存后落盘 memory.json" ((Get-Content -Raw -LiteralPath $script:MemoryPath -Encoding UTF8) -match '正在学习数字图像处理')
+        $promptAll = Get-MemoryPromptText -ContextText "图像处理"
+        & $check "长期记忆提示词包含整段保存的全部内容" ($promptAll.Contains("喜欢喝无糖可乐") -and $promptAll.Contains("通常晚上十一点半睡觉") -and $promptAll.Contains("正在学习数字图像处理"))
+        & $check "长期记忆提示词不再带内部分类前缀" ($promptAll -notmatch '\[(preference|habit|goal|basic)\]')
+        $shortText = "喜欢喝无糖可乐`r`n" + ("长" * 260)
+        [void](Set-MemoryFromText -Text $shortText)
+        & $check "单条可保存超过旧 200 字上限" (@($script:Memory | Where-Object { ([string]$_.text).Length -gt 200 }).Count -eq 1)
+        $threwTooLong = $false
+        try { [void](Set-MemoryFromText -Text ("超" * 2001)) } catch { $threwTooLong = $true }
+        & $check "单条记忆过长时明确报错且不改数据" ($threwTooLong -and @($script:Memory).Count -eq 2)
+
+        # v2.4.0：识屏/空闲主动搭话的专属记忆整理提示词（不把桌宠自己的话当作用户证据）。
+        $extraMemory = @([pscustomobject]@{ id = "m1"; category = "preference"; text = "喜欢古琴" })
+        $screenMsgs = @(Get-MemoryExtractionMessages -Source "screen" -ScreenExcerpt "正在学习数字图像处理——均值滤波、二值化" -AppName "Edge" -WindowTitle "数字图像处理课件" -Topic "图像处理" -AssistantText "在看图像处理呀" -RecentConversation "蝶祈：在看图像处理呀" -ExistingMemories $extraMemory)
+        & $check "识屏记忆整理提示词带识屏规则与 OCR/应用/话题" ($screenMsgs.Count -eq 2 -and $screenMsgs[0].content -match '识屏主动聊天' -and $screenMsgs[0].content -match '不能只因为用户看了某内容' -and $screenMsgs[0].content -match '桌宠主动说的话不是用户说过的话' -and $screenMsgs[1].content -match 'ocrExcerpt' -and $screenMsgs[1].content -match '数字图像处理' -and $screenMsgs[1].content -match 'edge')
+        $idleMsgs = @(Get-MemoryExtractionMessages -Source "idle" -RecentConversation "用户：我喜欢喝无糖可乐`n蝶祈：记得呀" -AssistantText "记得呀" -ExistingMemories $extraMemory)
+        & $check "空闲记忆整理只看最近对话、不携带 OCR 原文" ($idleMsgs.Count -eq 2 -and $idleMsgs[0].content -match '空闲主动搭话' -and $idleMsgs[0].content -match '不要从桌宠主动说的台词' -and $idleMsgs[1].content -match 'recentConversation' -and $idleMsgs[1].content -notmatch 'ocrExcerpt')
+
+        [void](Reset-V22TestData -Name "memory-screen-source")
+        Load-Memory
+        $screenChanged = Apply-MemoryExtractionResult -Data ([pscustomobject]@{ add = @([pscustomobject]@{ category = "goal"; text = "正在做古琴减字谱识别项目" }); update = @(); remove = @() }) -Source "screen"
+        & $check "识屏整理写入的记忆来源标为 screen" ($screenChanged -eq 1 -and [string]$script:Memory[0].source -eq "screen" -and (Get-MemorySourceLabel -Source "screen") -match '识屏')
+        $idleChanged = Apply-MemoryExtractionResult -Data ([pscustomobject]@{ add = @([pscustomobject]@{ category = "preference"; text = "喜欢喝无糖可乐" }); update = @(); remove = @() }) -Source "idle"
+        & $check "空闲整理写入的记忆来源标为 idle" ($idleChanged -eq 1 -and @($script:Memory | Where-Object { [string]$_.source -eq "idle" }).Count -eq 1 -and (Get-MemorySourceLabel -Source "idle") -match '空闲')
+
+        # 主动发言入队后交给后台整理：检查队列内容（用一个假的运行中任务阻止真的启动网络进程）。
+        $script:MemoryExtractQueue.Clear()
+        $script:ChatHistory = @(
+            [pscustomobject]@{ role = "user"; content = "我最近在学数字图像处理" },
+            [pscustomobject]@{ role = "assistant"; content = "图像处理呀，学到哪儿了？" }
+        )
+        $script:MemoryExtractJob = [pscustomobject]@{ State = "running" }
+        Request-ProactiveMemoryExtraction -Kind "idle" -Data @{} -AssistantText "图像处理呀，学到哪儿了？"
+        Request-ProactiveMemoryExtraction -Kind "screen_interest" -Data @{ Excerpt = "数字图像处理 第4章 几何公差"; App = "Edge"; Title = "课件"; Topic = "图像处理" } -AssistantText "在看图像处理呀，这章有点难？"
+        & $check "空闲/识屏主动搭话后会自动排队整理记忆" ($script:MemoryExtractQueue.Count -eq 2 -and $script:MemoryExtractQueue[0].Source -eq "idle" -and $script:MemoryExtractQueue[1].Source -eq "screen" -and $script:MemoryExtractQueue[1].ScreenExcerpt -match '数字图像处理')
+        & $check "主动搭话的最近对话包含刚说出的台词" ($script:MemoryExtractQueue[0].RecentConversation -match '图像处理呀' -and $script:MemoryExtractQueue[0].RecentConversation -match '用户：我最近在学')
+        $script:MemoryExtractQueue.Clear()
+        $script:MemoryExtractJob = $null
     }
     catch {
         $script:V22MemoryFail++
@@ -788,6 +833,7 @@ if ($WebSearchTest) {
 }
 
 # ================= 离线 UI：记忆与习惯管理窗口 =================
+# ================= 离线 UI：记忆与习惯（整段文字直接编辑） =================
 if ($MemoryManagerSmokeTest) {
     try {
         [void](Reset-V22TestData -Name "memory-manager")
@@ -800,20 +846,26 @@ if ($MemoryManagerSmokeTest) {
         Show-MemoryManagerWindow
         [System.Windows.Forms.Application]::DoEvents()
         if ($null -eq $script:MemoryManagerWindow) { throw "记忆管理窗口未打开。" }
-        if ($null -eq $script:MemoryListView -or $script:MemoryListView.Items.Count -ne 3) { throw "记忆列表没有显示 3 条记忆（实际 $($script:MemoryListView.Items.Count)）。" }
-        if ($script:MemoryEmptyState.Visible) { throw "有记忆时空态不应可见。" }
+        if ($null -eq $script:MemoryTextBox -or -not $script:MemoryTextBox.Multiline -or $script:MemoryTextBox.ReadOnly) { throw "记忆窗口没有可编辑的多行文字框。" }
+        $shown = [string]$script:MemoryTextBox.Text
+        foreach ($expected in @("希望被叫阿哲，语气轻松一点", "喜欢喝无糖可乐", "通常晚上十一点睡觉")) {
+            if ($shown -notmatch [regex]::Escape($expected)) { throw "记忆文字框没有显示已有内容：$expected" }
+        }
         if ($script:MemoryInfoLabel.Text -notmatch '已开启' -or $script:MemoryInfoLabel.Text -notmatch '共 3 条') { throw "记忆窗口状态条不对：$($script:MemoryInfoLabel.Text)" }
-        $script:MemoryListView.Items[0].Selected = $true
-        [System.Windows.Forms.Application]::DoEvents()
-        if (-not $script:MemoryEditButton.Enabled -or -not $script:MemoryDeleteButton.Enabled) { throw "选中记忆后编辑/删除按钮未启用。" }
+        if ($script:MemoryHintLabel.Text -notmatch '直接改上面的文字') { throw "记忆窗口缺少直接编辑提示。" }
+        if ([bool]$script:MemoryEditorDirty) { throw "刚打开记忆窗口不应标记为有未保存修改。" }
         if ($null -ne $script:LastUiException) { throw "记忆窗口绘制异常：$($script:LastUiException.Message)" }
-        Write-Host "OK:   记忆管理窗口打开、列表/状态条/选中按钮均正常"
+        Write-Host "OK:   记忆窗口把当前全部记忆显示为可编辑文字（不再用列表）"
         $captureTimer = [System.Windows.Forms.Timer]::new()
         $captureTimer.Interval = 900
         $captureTimer.Add_Tick({
             $captureTimer.Stop()
             if (-not [string]::IsNullOrWhiteSpace($CapturePath) -and $null -ne $script:MemoryManagerWindow -and -not $script:MemoryManagerWindow.IsDisposed) {
                 $script:MemoryManagerWindow.TopMost = $true
+                # 内置截图按屏幕坐标 CopyFromScreen；把窗口移到左上角，避免窗口居中时截图区域错位/被裁切。
+                $script:MemoryManagerWindow.Location = [System.Drawing.Point]::new(0, 0)
+                [System.Windows.Forms.Application]::DoEvents()
+                Start-Sleep -Milliseconds 180
                 [System.Windows.Forms.Application]::DoEvents()
                 Save-ControlScreenshot -Control $script:MemoryManagerWindow -Path $CapturePath
             }
@@ -825,81 +877,65 @@ if ($MemoryManagerSmokeTest) {
         [System.Windows.Forms.Application]::DoEvents()
         if ($null -ne $script:LastUiException) { throw "记忆窗口运行期间出现 UI 异常：$($script:LastUiException.Message)" }
 
-        # 重新打开，验证「添加记忆 / 编辑选中 / 删除选中」的真实弹窗交互。
+        # 重新打开，直接在一整段文字上改写，再点保存。
         Show-MemoryManagerWindow
         [System.Windows.Forms.Application]::DoEvents()
         $buttons = $script:MemoryManagerWindow.Tag
         if ($null -eq $buttons) { throw "记忆窗口缺少按钮引用。" }
-        $script:V22MemoryEditorTimer = [System.Windows.Forms.Timer]::new()
-        $script:V22MemoryEditorTimer.Interval = 350
-        $script:V22MemoryEditorTimer.Add_Tick({
-            param($sender, $eventArgs)
-            $sender.Stop()
-            try {
-                $c = $script:MemoryEditorControls
-                if ($null -eq $c) { return }
-                $c.Category.SelectedIndex = 3
-                if ($null -ne $c.Text.Tag -and $c.Text.Tag.ShowingPlaceholder) {
-                    $c.Text.Tag.ShowingPlaceholder = $false
-                    $c.Text.ForeColor = [System.Drawing.Color]::FromArgb(241, 236, 224)
-                }
-                $c.Text.Text = "养了一只叫团子的猫"
-                $c.Save.PerformClick()
-            }
-            catch { $script:LastUiException = $_.Exception }
-        })
-        $script:V22MemoryEditorTimer.Start()
-        $buttons.Add.PerformClick()
-        if ($null -ne $script:V22MemoryEditorTimer) { $script:V22MemoryEditorTimer.Dispose(); $script:V22MemoryEditorTimer = $null }
+        $draftText = "希望被叫阿哲，语气轻松自然一点`r`n喜欢喝无糖可乐`r`n养了一只叫团子的猫"
+        $script:MemoryTextBox.Text = $draftText
         [System.Windows.Forms.Application]::DoEvents()
-        if ($null -ne $script:LastUiException) { throw "添加记忆弹窗异常：$($script:LastUiException.Message)" }
-        if (@($script:Memory).Count -ne 4 -or @($script:Memory | Where-Object { [string]$_.text -eq "养了一只叫团子的猫" -and [string]$_.category -eq "relationship" }).Count -ne 1) { throw "通过弹窗添加记忆失败。" }
-        Write-Host "OK:   添加记忆弹窗可保存类别与内容"
+        if (-not [bool]$script:MemoryEditorDirty -or -not $buttons.Save.Enabled) { throw "直接修改文字后没有标记为未保存。" }
+        $buttons.Save.PerformClick()
+        [System.Windows.Forms.Application]::DoEvents()
+        if ($null -ne $script:LastUiException) { throw "保存记忆文字出现 UI 异常：$($script:LastUiException.Message)" }
+        if (@($script:Memory).Count -ne 3 -or @($script:Memory | Where-Object { [string]$_.text -eq "希望被叫阿哲，语气轻松自然一点" }).Count -ne 1 -or @($script:Memory | Where-Object { [string]$_.text -eq "养了一只叫团子的猫" }).Count -ne 1) {
+            throw "直接在文字框里改写并保存失败。"
+        }
+        if ([bool]$script:MemoryEditorDirty -or $script:MemoryInfoLabel.Text -notmatch '共 3 条') { throw "保存后状态没有恢复为已保存/3 条。" }
+        if ((Get-Content -Raw -LiteralPath $script:MemoryPath -Encoding UTF8) -notmatch '团子') { throw "直接编辑的结果未写入 memory.json。" }
+        Write-Host "OK:   直接改整段文字并点保存，memory.json 与界面同步"
 
-        $communicationItem = @($script:MemoryListView.Items | Where-Object { [string]$_.SubItems[1].Text -match '阿哲' } | Select-Object -First 1)
-        if ($communicationItem.Count -eq 0) { throw "没有找到待编辑记忆。" }
-        $communicationItem[0].Selected = $true
+        # 后台自动整理（未在编辑）：界面应实时出现新内容，而不是只剩类别或空行。
+        Add-MemoryEntry -Category "goal" -Text "正在学习数字图像处理" -Source "screen" | Out-Null
+        Update-MemoryManagerList
         [System.Windows.Forms.Application]::DoEvents()
-        $script:V22MemoryEditorTimer = [System.Windows.Forms.Timer]::new()
-        $script:V22MemoryEditorTimer.Interval = 350
-        $script:V22MemoryEditorTimer.Add_Tick({
-            param($sender, $eventArgs)
-            $sender.Stop()
-            try {
-                $c = $script:MemoryEditorControls
-                if ($null -eq $c) { return }
-                $c.Text.Text = "希望被叫阿哲，语气轻松自然一点"
-                $c.Save.PerformClick()
-            }
-            catch { $script:LastUiException = $_.Exception }
-        })
-        $script:V22MemoryEditorTimer.Start()
-        $buttons.Edit.PerformClick()
-        if ($null -ne $script:V22MemoryEditorTimer) { $script:V22MemoryEditorTimer.Dispose(); $script:V22MemoryEditorTimer = $null }
-        [System.Windows.Forms.Application]::DoEvents()
-        if ($null -ne $script:LastUiException) { throw "编辑记忆弹窗异常：$($script:LastUiException.Message)" }
-        if (@($script:Memory).Count -ne 4 -or @($script:Memory | Where-Object { [string]$_.text -eq "希望被叫阿哲，语气轻松自然一点" }).Count -ne 1) { throw "通过弹窗编辑记忆失败。" }
-        Write-Host "OK:   编辑记忆弹窗可修改内容"
+        if ($script:MemoryTextBox.Text -notmatch '正在学习数字图像处理') { throw "后台写入新记忆后，文字框没有刷新显示。" }
+        if ($script:MemoryInfoLabel.Text -notmatch '共 4 条') { throw "后台写入后条数没有更新：$($script:MemoryInfoLabel.Text)" }
+        Write-Host "OK:   后台整理写入的新记忆会实时显示"
 
-        $catItem = @($script:MemoryListView.Items | Where-Object { [string]$_.SubItems[1].Text -match '团子' } | Select-Object -First 1)
-        if ($catItem.Count -eq 0) { throw "没有找到待删除记忆。" }
-        $catItem[0].Selected = $true
+        # 后台更新与用户草稿冲突：绝不覆盖正在输入的文字；明确提示需要重新载入。
+        $dirtyDraft = "这是我还没保存的草稿`r`n喜欢喝无糖可乐"
+        $script:MemoryTextBox.Text = $dirtyDraft
         [System.Windows.Forms.Application]::DoEvents()
-        $buttons.Delete.PerformClick()
+        if (-not [bool]$script:MemoryEditorDirty) { throw "改写草稿后未标记 dirty。" }
+        Add-MemoryEntry -Category "habit" -Text "通常晚上十一点睡觉" -Source "idle" | Out-Null
+        Update-MemoryManagerList
         [System.Windows.Forms.Application]::DoEvents()
-        if (@($script:Memory).Count -ne 3 -or @($script:Memory | Where-Object { [string]$_.text -match '团子' }).Count -ne 0) { throw "通过窗口删除记忆失败。" }
-        if (-not ((Get-Content -Raw -LiteralPath $script:MemoryPath -Encoding UTF8) -match '希望被叫阿哲')) { throw "编辑结果未写入 memory.json。" }
-        Write-Host "OK:   删除选中记忆立即生效并落盘"
+        if ([string]$script:MemoryTextBox.Text -ne $dirtyDraft) { throw "后台记忆更新覆盖了用户正在编辑的文字。" }
+        if (-not [bool]$script:MemoryEditorDirty -or -not [bool]$script:MemoryBackgroundPending) { throw "后台更新冲突时没有保留 dirty/待重新载入状态。" }
+        if ($script:MemoryHintLabel.Text -notmatch '后台刚更新') { throw "后台更新覆盖风险没有提示：$($script:MemoryHintLabel.Text)" }
+        Write-Host "OK:   后台更新不覆盖未保存编辑，并提示重新载入"
 
-        # 空态
+        # 用户明确保存草稿：以用户当前文字为准（两行），后台更新被覆盖是明确选择。
+        $buttons.Save.PerformClick()
+        [System.Windows.Forms.Application]::DoEvents()
+        if (@($script:Memory).Count -ne 2 -or [string]$script:Memory[0].text -ne "这是我还没保存的草稿" -or [bool]$script:MemoryEditorDirty -or [bool]$script:MemoryBackgroundPending) {
+            throw "保存未保存草稿后状态不对。"
+        }
+        if ((Get-Content -Raw -LiteralPath $script:MemoryPath -Encoding UTF8) -notmatch '草稿') { throw "草稿未保存到 memory.json。" }
+        Write-Host "OK:   明确保存草稿时以用户文字为准"
+
+        # 清空：文字框、条数、提示同步。
         $script:Memory = @()
         Save-Memory
-        Show-MemoryManagerWindow
+        Update-MemoryManagerList
         [System.Windows.Forms.Application]::DoEvents()
-        if ($null -eq $script:MemoryListView -or $script:MemoryListView.Items.Count -ne 0 -or -not $script:MemoryEmptyState.Visible) { throw "清空记忆后空态没有出现。" }
-        Write-Host "OK:   清空后显示空态"
+        if ([string]$script:MemoryTextBox.Text -ne "") { throw "清空记忆后文字框没有变空。" }
+        if ($script:MemoryInfoLabel.Text -notmatch '共 0 条' -or $script:MemoryHintLabel.Text -notmatch '还没有记忆') { throw "清空后状态/空提示不对。" }
         $script:MemoryManagerWindow.Close()
         [System.Windows.Forms.Application]::DoEvents()
+        Write-Host "OK:   清空后文字框为空并显示空提示"
         Write-Host "MemoryManagerSmokeTest: PASS"
         [Environment]::Exit(0)
     }
@@ -951,6 +987,27 @@ if ($MemorySmokeTest) {
         if ($sentPrompt -notmatch '喜欢喝无糖可乐') { throw "聊天 system prompt 未注入长期记忆。" }
         if ($reply -notmatch '可乐') { throw "AI 回复没有提到记忆中的可乐：$reply" }
         Write-Host "OK:   长期记忆已注入普通聊天，AI 回答：$($reply -replace '\s+',' ')"
+
+        # 真实 AI：识屏主动搭话后的记忆整理（带 OCR 摘录 + 来源 screen）。
+        $waitAfterChat = Test-V22LiveWait -Condition { $null -eq $script:MemoryExtractJob -and $script:MemoryExtractQueue.Count -eq 0 } -Seconds 50
+        if (-not $waitAfterChat) { throw "普通聊天后的记忆整理超时。" }
+        Request-MemoryExtraction `
+            -Source "screen" `
+            -AssistantText "在看数字图像处理呀，几何公差这章有点难？" `
+            -ScreenExcerpt "数字图像处理 第4章 几何公差与检测 机械工程专业 课程笔记 二值化 均值滤波 膨胀腐蚀" `
+            -AppName "Edge" `
+            -WindowTitle "数字图像处理 课程笔记 - 记事本" `
+            -Topic "数字图像处理" `
+            -RecentConversation "蝶祈：在看数字图像处理呀，几何公差这章有点难？"
+        $screenDone = Test-V22LiveWait -Condition { $null -eq $script:MemoryExtractJob -and $script:MemoryExtractQueue.Count -eq 0 } -Seconds 60
+        if (-not $screenDone) { throw "识屏搭话后的记忆整理超时。" }
+        $screenEntries = @($script:Memory | Where-Object { [string]$_.source -eq "screen" })
+        Write-Host "识屏整理结果（$($screenEntries.Count) 条）："
+        foreach ($e in $screenEntries) { Write-Host "  [$($e.category)] $($e.text)" }
+        if (-not (@($screenEntries | Where-Object { [string]$_.text -match '图像处理|几何公差|课程' }).Count -ge 1)) {
+            throw "识屏搭话后没有从课程资料里提炼出值得记忆的事项。"
+        }
+        Write-Host "OK:   识屏主动搭话后的记忆整理写入 screen 来源并保存"
         Stop-MemoryExtractionJob -DiscardQueue
         Remove-Item Env:DIEQI_DEBUG_SYSTEM_PROMPT -ErrorAction SilentlyContinue
         try { Remove-Item -LiteralPath $promptFile -Force -ErrorAction SilentlyContinue } catch { }

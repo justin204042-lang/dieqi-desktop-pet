@@ -102,7 +102,7 @@ function Get-ScreenAwarenessGateMessages {
     $now = Get-Date
     $excerpt = [string]$Text
     if ($excerpt.Length -gt 1600) { $excerpt = $excerpt.Substring(0, 1600) }
-    $about = Get-MemorySummaryForScreenGate -MaxChars 700
+    $about = Get-MemorySummaryForScreenGate -ContextText $excerpt -MaxChars 1400
     $system = @(
         "你是陪伴桌宠蝶祈的「兴趣门控」。下面会给你用户当前前台窗口的 OCR 摘录、应用名、窗口标题，以及用户长期喜好摘要。请判断：此刻是否真的适合由桌宠主动开启一个很短的话题？",
         "宁可漏掉，也不要乱打扰。只有存在具体、自然的聊天切入点时才 interesting=true，例如：内容明显对应用户的长期兴趣/习惯/目标；用户正在做一个具体选择或解决一个具体问题，一句轻松的好奇或关心会自然；有特别有趣、值得共鸣的发现。",

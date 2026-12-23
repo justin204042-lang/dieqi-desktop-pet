@@ -21,7 +21,7 @@ pwsh -NoProfile -File .\tests\run-tests.ps1 -IncludeVoice
 | ActionSmokeTest | 通过反射触发 OnDoubleClick 验证双击切换；临时动作播放/回退；待机随机只选合法动作、到点自动播放并回待机；**基础动作为微笑时也自动随机播放并回到微笑**；**v2.2.1：真实 IdleActionTimer 走 DoEvents 到点触发；快捷输入悬停中仍播放；切换基础动作不重置排期；普通提示气泡短延后/主动气泡让路**；**v2.3.0：AutoWalkTimer 不再按时间触发空闲聊天，只负责自动散步；设置窗新增联网搜索总开关与状态、空闲聊天新规则说明、保存后 settings.version=16/webSearchEnabled**；默认 3 分钟排期、关闭后不播放；AI 标记与气泡时序；语音关闭时仍触发 |
 | EmptyStateSmokeTest | 真实 WinForms 打开“待办事项”“提醒”窗口并强制重绘空态插画；通过 UI 线程异常钩子断言无 `ThreadException`（覆盖之前的 DrawCurve 参数类型报错） |
 | ContextSpeechTest | 离线 36 项：右键一级菜单新结构（含记忆入口与识屏开关）；11 种情境提示词包含时间/内容/时长等事实且要求双语；指令确认与到点只进入 AI 队列，不直接弹旧纯中文气泡、不写预置助手文案；提醒/倒计时本地立即生效；不再预生成 en/audio；断网时到点/确认只给中性系统通知，开场保持安静 |
-| IdleSpeechSmokeTest | 空闲主动说话先进入 AI 情境队列；注入一条合成结果走真实 Piper 语音 + 双语气泡；不追加聊天历史 |
+| IdleSpeechSmokeTest | 空闲主动说话先进入 AI 情境队列；注入一条合成结果走真实 Piper 语音 + 双语气泡；**v2.4.0 起断言写入聊天历史（role=assistant、kind=idle）且只写一次** |
 
 ## 真实 AI 情境发言联调（v2.1.0）
 
@@ -43,10 +43,10 @@ pwsh -NoProfile -STA -ExecutionPolicy Bypass -File .\app\dieqi-pet.ps1 -Interact
 
 | 测试 | 覆盖内容 |
 |---|---|
-| MemoryTest | 28 项：长期记忆添加/去重/更新/删除/持久化/禁用、类别推断、提示词注入、明确记住/忘掉指令（含“记住以后叫我阿哲”）、近似匹配、后台抽取 add/update/remove 与去重、不写敏感/不加重复 |
+| MemoryTest | **42 项（v2.4.0）**：长期记忆添加/去重/更新/删除/持久化/禁用、类别推断、提示词注入、明确记住/忘掉指令（含“记住以后叫我阿哲”）、近似匹配、后台抽取 add/update/remove 与去重；新增整段文字保存（空行/重复、保留旧 id、单条 2000 字）、提示词无分类前缀、识屏/空闲整理三套提示词与 `screen`/`idle` 来源、主动搭话入队与最近对话。 |
 | AssistantPlanTest | 29 项：提醒意图识别、规划提示词带当前时间/待提醒列表、合成 create/delete/clarify/past 的本地执行与落盘、不存在的 id 不误删、删除确认/找不到提示（区分问时间与找不到）、过期提醒启动只标 expired 不顺延、开场说明、不重复报告、到点只触发一次、重启保持 fired |
 | ScreenAwarenessTest | **43 项（v2.3.0）**：默认关闭、摘要去重、23:00–08:00 静默与下个检查点、真实 Windows OCR 图片识字、异步 OCR 调用链/临时文件清理、门控提示词包含 OCR/应用/长期喜好并声明不可信外部数据、忙碌退让、识屏 OCR/门控/话题生成时空闲对话与散步让路、**空闲聊天改为连续 3 次无变化触发（第 1 次基线、第 2 次计数、第 3 次触发；同屏只触发一次；画面变化重置；关闭空闲不触发；只开识屏/只开空闲的监控开关独立；设置窗打开/忙碌时不触发且约 15 秒后重试）**、空闲搭话不占识屏冷却/次数、识屏话题开口后空闲计数清零、**门控无趣但连续 3 次无变化时回退空闲触发**、有意思才入队、冷却内不重复、无趣不打扰、门控忙碌/失败不烧哈希并安排重试、字符串 `"false"` 不误判、跨午夜清零次数、关闭后丢弃 |
-| MemoryManagerSmokeTest | 真实打开「记忆与习惯」窗口（3 条数据、状态条、选中启用编辑/删除、空态）+ 真实弹窗添加/编辑/删除并校验 memory.json（覆盖占位符与 sender 修复） |
+| MemoryManagerSmokeTest | **v2.4.0 重写**：真实打开「记忆与习惯」窗口，验证单个多行 TextBox 显示全部 3 条记忆（不再用 ListView）、状态/提示、直接改文字并保存、后台新增实时刷新、后台更新不覆盖 dirty 草稿并提示、保存草稿、清空后空提示；校验 memory.json。 |
 | ActionSmokeTest（更新） | 除原动作断言外：设置窗为 6 页；记忆/识屏开关存在；识屏点开状态文字变开启；填间隔 5/冷却 25 保存；settings.json 含 memoryEnabled/screenAwarenessEnabled/间隔/冷却；识屏定时器启动 |
 
 真实 AI（手动单独运行，均写入隔离数据目录，使用正式 API 配置但不改正式记忆/提醒）：
@@ -68,6 +68,16 @@ pwsh -NoProfile -STA -ExecutionPolicy Bypass -File .\app\dieqi-pet.ps1 -ScreenAw
 - **识屏/空闲协调**（`ScreenAwarenessTest`）：识屏 OCR、门控、话题生成期间空闲对话和散步让路；空闲入队后启动共享冷却、识屏入队后空闲顺延；门控完成时正忙/失败不写哈希、不扣次数/冷却，15/30 秒后重试；`interesting` 字符串 `"false"` 不误判；跨午夜保存/重启清空昨日计数。
 - **真实隔离运行**（`%TEMP%\dieqi-v221-live-idle-after`、`dieqi-v221-screen-live`）：3 分钟随机动作真实 PLAY/RESTORE trace；1 分钟识屏真实前台窗口 OCR（`chars=40`）→ 门控 YES → 双语 `screen_interest` → TTS wav。证据见 `..\验收资料\蝶祈-v2.2.1-*`。
 - **模型切换**：`ai-config.json` 使用 `deepseek-flash` + `extraBody={"thinking":{"type":"disabled"}}`，真实 chat_request / 情境/门控调用不出现 `reasoning_content`；旧名 `deepseek-chat` 已在本次切掉，安装程序模板同步更新。
+
+## v2.4.0 新增验证
+
+- **开关状态可见**（`ActionSmokeTest`）：设置窗顶部状态汇总存在且为 `当前状态：…` 形式；每个自绘开关 `AccessibleName` 带「当前：开/关」；点击随机动作/识屏开关后汇总和徽标同步变化。`ContextSpeechTest` 通过反射触发右键 `Opening`，断言自动散步/空闲说话/识屏/联网搜索等标题都带「（当前：开/关）」。
+- **主动发言进入聊天记录**（`ContextSpeechTest`）：`Add-ContextSpeechToChatHistory` 写入 `idle`/`screen_interest`（role=assistant、kind 标记）；再写入用户消息后，按普通聊天同样规则取最近 20 条，断言这 3 条顺序正确、主动台词在列。`IdleSpeechSmokeTest` 真实走完合成结果后断言历史 +1、最后一条是 `idle` 助手台词。
+- **真实 AI 接话验证**：预置 `smoke-settings/chat-history.json` 一条 `kind=idle` 的日文+中文主动台词（“刚才我们在聊数字图像处理呢”），运行 `-ConversationSmokeTest` 发“你刚才对我说了什么？”，AI 复述出了“数字图像处理”。说明主动台词已进入普通聊天实际发送的 messages。
+- **长期记忆文字框**（`MemoryManagerSmokeTest`）：见上表；同时把 `Save-Memory` 改为原子替换。旧 OwnerDraw 列表的“内容消失”根因见 `..\CHANGELOG.md` v2.4.0：逐像素核对后为子项自绘回调被跳过，不是数据丢失。
+- **识屏/空闲整理提示词与来源**（`MemoryTest`）：`Get-MemoryExtractionMessages -Source screen` 带 `ocrExcerpt`/应用/标题/topic 与“不能只因为看了就推断长期偏好”“桌宠自己的话不算证据”；`-Source idle` 只带 `recentConversation`、不含 OCR；`Apply-MemoryExtractionResult -Source` 将新增来源标为 `screen`/`idle`；`Request-ProactiveMemoryExtraction` 入队字段与最近对话正确。
+- **真实 AI 识屏整理**（`MemorySmokeTest`）：在普通聊天抽取+注入后，追加一次 `-Source screen` 整理（OCR 摘录为数字图像处理课程笔记），真实返回 `[goal] 正在学习数字图像处理课程`，来源 `screen`，写入 `memory.json`。
+- **全套**：`tests\run-tests.ps1 -IncludeVoice` **19/19 PASS，共 331 项 `OK:` 断言**。设置/记忆界面截图可用 `-SettingsSmokeTest`/`-MemoryManagerSmokeTest -CapturePath` 生成（150% DPI 下内置屏幕截图可能裁切，验收截图可用 `DIEQI_SCREENSHOT_DRAWTOBITMAP=1` 走 DrawToBitmap）。
 
 ## v2.3.0 新增验证
 

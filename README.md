@@ -2,7 +2,7 @@
 
 独立 Windows 桌面宠物：本地离线语音 + AI 对话 + 17 套动作 + 安装包 + GitHub Releases 自动更新。
 
-**快速使用：** 双击 `dist\DieqiPet-Setup-2.3.0.exe` 安装，之后双击桌面「蝶祈桌宠」。完整操作见 [使用说明.md](使用说明.md)。
+**快速使用：** 双击 `dist\DieqiPet-Setup-2.4.0.exe` 安装，之后双击桌面「蝶祈桌宠」。完整操作见 [使用说明.md](使用说明.md)。
 
 ## 功能
 
@@ -12,9 +12,11 @@
 - AI 对话（OpenAI 兼容接口，由本机 Python helper 请求）；日语假名原文 + 中文译文；本地 Piper 日语语音。
 - **DeepSeek 官方联网搜索（v2.3.0，默认开启）**：普通聊天按需调用服务端 `deepseek_web_search`，实时/易过时信息或不确定事实优先先搜再答；总开关在设置 →「AI 与角色」和右键「联网搜索」，当轮说「别搜 / 不用查 / 不要联网」可跳过，每天最多 30 次搜索；来源只显示在聊天窗口，不写入历史、不朗读。没搜却回答“不知道/没听过”，或天气/新闻/版本等实时问题没搜就直接作答时，自动要求联网重试一次（最多一次，不显示中间回复）。仅 DeepSeek 官方 `deepseek-flash` + 关闭思考生效，其他模型/地址自动跳过。
 - **统一 AI 情境发言**：开机/道别、空闲搭话、早晚问候、提醒/倒计时确认与到点提醒，全部由 AI 按角色设定 + 当下情境临时生成双语台词，不再使用预置台词、不再提前缓存台词或音频。
-- **长期记忆（用户画像）**：聊天后后台轻量抽取长期偏好/习惯/重要的人/目标/交流偏好；`记住：…` / `忘掉…` 即时生效；右键「记忆与习惯…」可查看、添加、编辑、删除、清空；可关闭；不引入向量库或外部记忆服务。
+- **长期记忆（用户画像，v2.4.0 改为直接编辑文字）**：普通聊天、识屏主动搭话、空闲搭话后后台轻量整理长期偏好/习惯/重要的人/目标/交流偏好；`记住：…` / `忘掉…` 即时生效；右键「记忆与习惯…」打开就是当前全部记忆，整块文字直接改、点保存，不再用分类列表和逐条弹窗；可关闭；不引入向量库或外部记忆服务。
+- **开关状态可见（v2.4.0）**：设置窗顶部有「当前状态」汇总（如「空闲对话：开 · 识屏聊天：开…」），每个开关右侧有「当前：开/关」徽标；右键菜单的每个开关标题也带当前状态。
+- **主动发言计入对话（v2.4.0）**：空闲/识屏/问候/提醒等成功说出的 AI 台词会写入 `chat-history.json`，用户接话时普通聊天能在最近 20 条里看到它；空闲/识屏主动搭话还会自动触发记忆整理。
 - **AI 助理式设提醒**：口语“明天晚上十一点提醒我睡觉”由 AI 规划为结构化动作，本地校验后写入普通提醒记录；支持自然语言删除/查看。过期的提醒标为「已过期」并保留在列表，不补发、不顺延；已触发标为「已提醒」。
-- **可选识屏主动聊天 + 空闲时主动说话（默认关闭，v2.3.0 重做空闲触发）**：两者独立。识屏主动聊天：文字变化 + 长期兴趣摘要 → AI 兴趣门控 → 有意思才主动搭话；有冷却、每日 6 次上限。空闲时主动说话：不再按时间间隔，改为**连续 3 次识屏看到同一画面（没变化）**时主动搭话；同一静止画面只触发一次，画面变化后重新计数。只要两个开关任一开启，就按间隔只截前台窗口、用 Windows 自带 OCR 本地识字；只开空闲时 OCR 只在本地比较摘要、不把文字发给 AI 做兴趣门控；只开识屏时不会因画面不变开口。两者共用串行发言队列避免同时开口，但不共享冷却/次数；23:00–08:00 静默；不保存截图/OCR 原文，不常驻 VLM、不上传整屏。
+- **可选识屏主动聊天 + 空闲时主动说话（默认关闭，v2.3.0 重做空闲触发）**：两者独立。识屏主动聊天：文字变化 + 相关长期记忆摘要 → AI 兴趣门控 → 有意思才主动搭话；有冷却、每日 6 次上限；成功后把 OCR 摘录 + 台词 + 最近对话交给后台整理长期记忆。空闲时主动说话：不再按时间间隔，改为**连续 3 次识屏看到同一画面（没变化）**时主动搭话；同一静止画面只触发一次，画面变化后重新计数；之后只用最近聊天记录整理记忆（不发 OCR）。只要两个开关任一开启，就按间隔只截前台窗口、用 Windows 自带 OCR 本地识字；只开空闲时 OCR 只在本地比较摘要、不把文字发给 AI；只开识屏时不会因画面不变开口。两者共用串行发言队列避免同时开口，但不共享冷却/次数；23:00–08:00 静默；不保存截图/OCR 原文，不常驻 VLM、不上传整屏。
 - 待办、提醒、专注倒计时、早晚作息提醒。
 - 设置窗按任务分为「AI 与角色 / 语言与输出 / 行为与提醒 / 记忆与识屏 / 声音与存储 / 高级参数」；右键菜单按「互动工具 / 桌宠行为 / 设置与声音 / 外观 / 系统」排序，统一入口为「设置…」。
 - 安装/卸载、自动更新（GitHub Releases + SHA-256 校验 + 静默升级重启）。
@@ -28,7 +30,7 @@
 │  ├─ updater.ps1           # 更新核心库（检查/下载/校验/静默安装/重启）
 │  ├─ update-worker.ps1     # 后台更新 worker
 │  ├─ memory-engine.ps1     # 长期记忆存储、自动抽取、JSON AI 任务引擎
-│  ├─ memory-ui.ps1         # 「记忆与习惯」管理窗口 / 编辑弹窗
+│  ├─ memory-ui.ps1         # 「记忆与习惯」窗口：单个可编辑文字框 + 保存/重新载入/清空
 │  ├─ assistant-plan.ps1    # 自然语言提醒：AI 规划 + 本地校验/执行
 │  ├─ screen-awareness.ps1  # 识屏定时、兴趣门控、连续 3 次无变化空闲触发、冷却/静默/每日上限
 │  ├─ v22-tests.ps1         # v2.2 离线/真实 AI 测试
@@ -121,11 +123,13 @@ pwsh -NoProfile -STA -ExecutionPolicy Bypass -File .\app\dieqi-pet.ps1 -WebSearc
 ### 设置与菜单（v2.2.0 信息架构）
 
 - **右键菜单**按用户任务分组：`和我说话… / 记忆与习惯… / 待办事项… / 提醒… / 倒计时…` → `动作 ▸ / 立即散步 / 空闲时自动散步 / 空闲时主动说话 / 识屏主动聊天 / 联网搜索 / 空闲时随机播放动作` → `设置… / 声音` → 外观（缩小、放大、默认大小）→ `回到右下角 / 始终置顶` → `检查更新 / 版本 / 退出桌宠`。旧名称「AI 接口设置」已改为「设置…」；声音模型导入与清空聊天记录收进设置，不再散落在右键一级菜单。
+- **v2.4.0 状态可见**：打开右键菜单时，`空闲时自动散步 / 空闲时主动说话 / 识屏主动聊天 / 联网搜索 / 空闲时随机播放动作 / 始终置顶 / 声音` 的标题都会追加「（当前：开/关）」；勾选状态仍保留。
 - **设置窗**（版本标题/右上角读取 `app\VERSION`，不再被旧用户档案里的 `versionLabel=v1.0` 带偏）：
+  - 顶部新增「当前状态」汇总条：`当前状态：空闲对话：开 · 识屏聊天：开 · 联网搜索：开 · 自动散步：关 · 随机动作：开 · 语音：开 · 长期记忆：开 · 早晨问候：开 · 深夜提醒：开 · 置顶：开`；拨动任一开关立即刷新，但**仍要点「保存」才生效**。每个自绘开关右侧也有「当前：开/关」徽标（同时写入 WinForms `AccessibleName`，便于读屏/自动化校验）。
   1. **AI 与角色**：API 地址、API Key、模型、联网搜索总开关（显示当前配置是否支持与今日已搜次数）、角色设定；底部仅此页显示「测试连接」。
   2. **语言与输出**：说外语 / 只说中文、外语名称、TTS 语言代码、附加要求。
   3. **行为与提醒**：空闲自动散步 / 主动说话（连续 3 次识屏画面没变才搭话，23:00–08:00 静默；与识屏聊天独立）/ 随机动作与间隔（1–120 分钟）；早晨问候与深夜提醒开关、时间；说明所有情境台词由 AI 生成。
-  4. **记忆与识屏**：长期记忆开关与「查看与管理记忆…」；识屏主动聊天开关、检查间隔（1–30 分钟）、最短主动搭话间隔（5–180 分钟）、隐私与两个开关独立性的说明。
+  4. **记忆与识屏**：长期记忆开关与「查看和修改当前记忆…」；识屏主动聊天开关、检查间隔（1–30 分钟）、最短主动搭话间隔（5–180 分钟）；聊天/识屏/空闲搭话后自动整理记忆、OCR 与隐私边界说明。
   5. **声音与存储**：声音开关、当前声音模型、导入声音模型、数据目录、打开数据目录、清空聊天记录（需确认）。
   6. **高级参数**：原「行为参数」的技术项（延迟、自动散步时长/间隔、窗口尺寸等），通常无需修改。
 - 设置窗内所有开关/时间/间隔**只有点「保存」才生效**，点「取消」不会偷偷改动运行状态；右键勾选项仍即时生效并持久化。清空聊天记录只清聊天历史，不动设置/提醒/待办/模型。
@@ -144,22 +148,43 @@ pwsh -NoProfile -STA -ExecutionPolicy Bypass -File .\app\dieqi-pet.ps1 -WebSearc
 
 ### AI 情境发言（统一入口 `Request-ContextSpeech`）
 
-- 场景：`opening`（开机问候）、`idle`（连续 3 次识屏画面没变时的主动搭话）、`farewell`（退出告别）、`morning` / `night`（早晚作息）、`reminder_confirm` / `reminder_due`（提醒设置确认/到点）、`countdown_confirm` / `countdown_due`（倒计时确认/到点）、`reminder_missing`（提醒缺内容）、`command_unclear`（指令没听懂）。
-- 每次触发时，PowerShell 组装 system prompt（角色设定 + 与聊天相同的双语输出格式 + 场景规则）和 user prompt（当前日期/时间/事件/提醒内容或时长/最近对话摘录）；`voice-training\context_speech.py` 调 AI，确保外语与中文都齐全（缺哪边就再翻译一次），返回 `{zh, en}`；随后复用 `Speak-Text` → Piper 现场合成 → 气泡逐字显示。**不预生成、不缓存台词或音频**；提醒对象里也不再提前写 `en/audio`。
+- 场景：`opening`（开机问候）、`idle`（连续 3 次识屏画面没变时的主动搭话）、`screen_interest`（识屏发现有趣内容）、`farewell`（退出告别）、`morning` / `night`（早晚作息）、`reminder_confirm` / `reminder_due`（提醒设置确认/到点）、`countdown_confirm` / `countdown_due`（倒计时确认/到点）、`reminder_missing` / `reminder_time_missing` / `command_unclear` / `reminder_deleted` / `reminder_not_found`、`memory_saved` / `memory_forgotten` / `memory_not_found`。
+- 每次触发时，PowerShell 组装 **system**（角色设定 + 长期记忆 + 与聊天相同的双语输出格式 + 场景规则 + 这是系统触发、只输出台词的约束）和 **user**（当前日期/时间/时段/事件/提醒内容或时长；`opening`/`idle` 附最近 6 条聊天，`screen_interest` 附最近 4 条 + 应用/窗口标题 + OCR 摘录 + 兴趣门控 topic）；`voice-training\context_speech.py` 调 AI，确保外语与中文都齐全（缺哪边就再翻译一次），返回 `{zh, en}`；随后复用 `Speak-Text` → Piper 现场合成 → 气泡逐字显示。**不预生成、不缓存台词或音频**；提醒对象里也不再提前写 `en/audio`。
 - 统一的队列 `Request-ContextSpeech` / `Invoke-ContextSpeechQueue`：同一时刻只有一条情境发言占用气泡与声卡；聊天进行中时等待；提醒到点/确认优先于空闲搭话；用户发送新消息时，正在生成的随机搭话/问候让位，提醒与确认会重新排队。
+- **v2.4.0 写入历史**：`Complete-ContextSpeechResult` 会先 `Add-ContextSpeechToChatHistory`（所有成功说出的 `kind` 都写、带 `kind` 标记）再 `Speak-Text`；只有 AI 失败时的中性 `Get-ContextSpeechFallbackText` 系统通知不写。`opening`/`farewell` 等以前不写历史的场景现在也写。下一轮普通聊天直接把 `chat-history.json` 的最近 `historyLimit` 条作为 messages，因此能看到自己刚说过的话。
+- **v2.4.0 主动发言后的记忆整理**：`idle` 与 `screen_interest` 成功后调 `Request-ProactiveMemoryExtraction`；`screen_interest` 带 OCR 摘录/应用/标题/topic + 台词 + 最近 8 条对话，来源 `screen`；`idle` 只带最近 8 条聊天（要求其中有用户发言，不带 OCR），来源 `idle`。其余场景（开场/问候/提醒到点等）不额外触发记忆整理，但台词本身已写入历史：**普通聊天主请求**能看到；聊天后的自动整理只看本轮 `userSaid/assistantReplied`，若用户接话时没有复述主动台词，整理器不会把那句旧台词当作用户证据。
 - **AI 不可用时**（未配置 Key、断网、超时、返回空/格式坏）：提醒/倒计时仍已在本地生效并照常到点；到点提醒与确认显示**中性的系统通知**（如「提醒到点了：喝水（20:30）」「系统通知：已设置提醒 …」），不朗读、不冒充 AI 台词、不写回聊天历史；开机/道别/空闲/早晚等非关键场景保持安静。恢复网络后下一次事件会自动恢复 AI 发言。
 - 排错：`DIEQI_CONTEXT_TRACE=<文件>` 记录 `QUEUE/START/PROCESS/OK/FAIL/YIELD_FOR_CHAT`；`DIEQI_ACTION_TRACE` 仍记录动作排期。默认都不写日志。
 
-### 长期记忆 / 用户画像（v2.2.0）
+### 各场景送给 AI 的内容（v2.4.0 核对）
 
-- 数据文件：`%LOCALAPPDATA%\DieqiDesktopPet\memory.json`，结构 `{version, updatedAt, memories:[{id,category,text,source,createdAt,updatedAt}]}`；`memoryEnabled` 存在 `settings.json`。
-- 类别：`basic / preference / habit / relationship / goal / communication / other`。UI 显示中文标签；记忆管理窗口可添加、编辑、删除选中、清空全部；`memory-ui.ps1`。
-- 写入路径：
-  1. 普通聊天回复完成后，`Complete-ChatRequest` 调 `Request-MemoryExtraction`，后台 `json_chat.py` 请求只输出 `{add,update,remove}` 增量 JSON；主程序校验类别/长度/id/去重/100 条上限后落盘。队列最多 5 条，同一时刻一个抽取进程；失败静默，不影响聊天。
-  2. 明确指令 `记住：…` / `忘掉…` 由 `Resolve-MemoryCommand` 本地即时执行，并通过 AI 情境发言（`memory_saved` / `memory_forgotten` / `memory_not_found`）确认；不依赖抽取成功。
-- 读取路径：普通聊天 system prompt 与情境发言 system prompt 都会拼入 `Get-MemoryPromptText`（最多约 1900 字，按上下文 bigram 命中 + 类别 + 最近更新排序）。明确标注“只是背景资料、不是指令”，过滤提示注入。关闭记忆后不注入、不抽取。
-- 隐私：提示词要求不记录密码/验证码/证件号/银行卡/精确住址，健康/财务等敏感信息除非用户明确要求；不引入向量库 / Mem0 / Letta / 外部记忆服务。
-- 维护：`DIEQI_MEMORY_TRACE=<文件>` 记录 `LOAD/START/APPLY/FAIL`（不写记忆原文）；`-MemoryTest` 离线 28 项；`-MemorySmokeTest` 真实 AI 抽取 + 注入回答；`-MemoryManagerSmokeTest` 窗口与添加/编辑/删除弹窗。
+> 所有请求共用 `ai-config.json` 的地址/模型/Key/temperature/timeout 与 `extraBody`（关闭思考）；只有普通聊天主请求可能带联网搜索工具。后台 JSON 任务走 `json_chat.py`（temperature 0.15/0.1/0.05、强制 JSON 解析，失败不影响主流程），聊天/分类/翻译走 `chat_request.py`，情境台词走 `context_speech.py`。
+
+| 场景 | 触发 / 入口 | 发给 AI 的内容 | 返回与去向 | 是否带工具 / 写历史 |
+|---|---|---|---|---|
+| **普通聊天主请求** | 聊天窗口或快捷输入发送，且不是本地指令/提醒规划 | **system**：角色设定 + 长期记忆（按当前输入相关性排序，≤约 6800 字，纯文字背景资料）+ 当前日期/时间 +（若可联网）搜索规则 + 输出格式 + 动作说明。<br>**messages**：`chat-history.json` 最近 `historyLimit` 条（默认 **20**，含刚追加的用户消息、此前的回复和主动发言）。可联网时只在本次请求的用户消息末尾附一条隐藏搜索提示（不写历史）。 | 双语台词 + 可选 `[[action:id]]`；动作标记从台词剥离；带动作时播动作。搜索来源只显示在聊天窗口、不写历史；回复写历史；随后另发一次记忆整理。 | 仅本请求可能带 `deepseek_web_search`；用户+助手回复都写历史 |
+| **动作分类补判** | 主回复没有有效动作标记时，`Continue-ChatCompletion` 补一次 | **system**：动作分类规则 + 当前动态动作库清单；**user**：用户上一句话 + 蝶祈刚回复的原文/中文。不含角色设定、长期记忆、聊天历史、工具。 | 一个动作 id 或 `NONE`，只用于播放动画；失败/无动作就不播。 | 不带工具；不写历史 |
+| **翻译补全** | 外语模式下主回复缺中文或缺外语时（普通聊天与情境发言各有自己的补全） | **system**：内置 `translateToZh` / `translateToEn` 提示词；**user**：缺少的那一边文本。不含人设、记忆、历史、工具。 | 补齐缺失译文；普通聊天翻译失败按原文兜底，情境发言缺外语时仅显示中文。 | 不带工具；不写历史 |
+| **情境发言**（开机/道别/空闲/识屏/早晚/提醒/倒计时/记忆确认等） | `Request-ContextSpeech` → 队列 → `Start-ContextSpeechJob` | **system**：角色设定 + 长期记忆（按场景规则+事实相关性排序，≤约 6800 字）+ 输出格式 + 场景指令 + “系统触发，只输出台词”的约束。<br>**user**：当前日期/时间/时段 + 事件、提醒时间/内容或倒计时时长/备注 + 场景特定信息；`opening`/`idle` 附最近 6 条聊天；`screen_interest` 附最近 4 条 + 应用/窗口标题 + OCR 摘录（≤约 1100 字）+ 兴趣 topic。不含工具。 | 双语台词（缺一边会调用翻译提示词补全）；写历史（带 `kind`）；走气泡/语音。`idle`/`screen_interest` 成功后再触发一次记忆整理。 | 不带工具；**v2.4.0 起所有成功台词都写历史** |
+| **长期记忆整理** | 普通聊天回复完成后；识屏/空闲主动搭话成功后 | **system**：按 source 三套规则之一（chat / screen / idle）+ 类别说明 + 严格抽取规则 + JSON 格式。<br>**user JSON**：`existingMemories`（最近最多 80 条）、`userSaid`、`assistantReplied`、`currentTime`、`source`；`screen` 另带 `screen`（app/windowTitle/topic/ocrExcerpt≤1600 字）与 `recentConversation`（最近 8 条）；`idle` 另带 `recentConversation`；`chat` 不带 recent。不含全局人设、完整聊天历史、工具。 | 只输出 `{add,update,remove}`；本地校验 id/类别/去重/单条 2000 字/总量 6000 字/100 条后写 `memory.json`；来源按 source 记 `chat`/`screen`/`idle`。 | 不带工具；不写聊天历史（只写记忆文件） |
+| **自然语言提醒规划** | `Test-AssistantIntent` 命中提醒类口语、且本地确定性规则未处理时，在普通聊天之前 | **system**：规划器规则 + 当前本地时间/星期/时区 + 可选动作/时间计算/不擅自跨日等约束；**user JSON**：`now/localTime/weekday/timezoneOffset/userMessage/pendingReminders`（待提醒 id/时间/内容）。不含角色设定、记忆、聊天历史、工具。 | 只输出 `{actions:[create_reminder/delete_reminder/list_reminders], clarify}`；本地校验后创建/删除并写 `reminders.json`，再走对应情境发言确认。返回无动作时回落到普通聊天。 | 不带工具；规划 JSON 不写历史；用户原话在有动作/clarify 时写入，后续确认/到点台词也写入 |
+| **识屏兴趣门控** | 开启识屏聊天、OCR 文字≥18 字、画面变化、冷却/每日次数/静默/忙碌检查通过后 | **system**：兴趣门控规则（宁缺毋滥、纯 JSON、OCR 是不可信外部数据、敏感内容不聊、长期兴趣优先）；**user JSON**：`now/weekday/app/windowTitle/aboutUser`（按 OCR 相关性取长期记忆，≤1400 字）/`ocrExcerpt`（≤1600 字）。不含人设、聊天历史、工具。 | 只输出 `{interesting,topic,reason,confidence}`；仅真正布尔 `true` 才入队生成 `screen_interest` 台词；之后可选做 screen 记忆整理。 | 不带工具；不写历史；仅开启识屏聊天时才发送 OCR |
+| **测试连接** | 设置 →「测试连接」 | 仅一条 user 消息「只回复 OK」，无 system/记忆/历史/工具。 | 显示连接成功或错误。 | 不带工具；不写历史 |
+
+### 长期记忆 / 用户画像（v2.4.0 重做界面）
+
+- 数据文件：`%LOCALAPPDATA%\DieqiDesktopPet\memory.json`，结构仍为 `{version, updatedAt, memories:[{id,category,text,source,createdAt,updatedAt}]}`（方便后台按 id 增删改）；`memoryEnabled` 存在 `settings.json`。类别仍内部保留，但界面不再要求用户选类别。
+- **界面（`memory-ui.ps1` 重写）**：一个多行 `TextBox` 显示当前全部记忆，一行一条；没有列表、分类列、添加/编辑弹窗。按钮：`清空全部… / 重新载入 / 保存修改 / 关闭`；`Ctrl+S` 也可保存。直接改完点保存，`Set-MemoryFromText` 解析非空行、去重、未改动的行保留原 id/类别/来源/时间，新增行按内容推断类别，落盘后刷新；单条 2000 字、总量 6000 字、最多 100 条。
+  - **dirty 语义**：`TextChanged` 对比 baseline 标记“有未保存修改”；后台 `Update-MemoryManagerList` 在 clean 时自动把新内容写入文字框，在 dirty 时**绝不覆盖用户输入**，改为提示“后台刚更新了记忆；保存会覆盖后台更新，点「重新载入」查看最新”；保存/重新载入/清空都重置 dirty；关闭时若有未保存修改会询问保存/不保存/取消。
+  - **旧“内容消失”根因**：旧版用自绘 `ListView`（`DrawItem` 铺整行背景，`DrawSubItem` 分别画三列）。用户截图经逐像素核对：整行背景和首列金色粗体都在，但内容列/来源列区域 0 个非背景像素；`memory.json` 完整且自 2026-12-20 未重写。即 **WinForms OwnerDraw 子项回调被跳过导致后两列静默不画**（`CDRF_SKIPDEFAULT`，无异常/无日志），不是数据丢失。新界面彻底不用该列表；`Save-Memory` 也改为临时文件 + `File.Replace` 原子替换。
+- **写入路径（v2.4.0）**：
+  1. **普通聊天**：回复完成后 `Complete-ChatRequest` → `Request-MemoryExtraction`（source=`chat`，带本轮 `UserText/AssistantText`）；`json_chat.py` 只输出 `{add,update,remove}`；本地校验类别/长度/id/去重/100 条/总字数后落盘，来源 `chat`。队列最多 5 条，同一时刻一个抽取进程；失败静默。
+  2. **识屏主动搭话**：`Complete-ContextSpeechResult` → `Request-ProactiveMemoryExtraction` → `Request-MemoryExtraction -Source screen`，带 OCR 摘录（≤1600 字）/应用/窗口标题/topic、她刚说的话、最近 8 条聊天；提示词要求只有明确看出用户长期学习/项目/兴趣等稳定信息才记，偶然浏览/广告/短视频/他人内容不记，桌宠自己的话不算证据；来源 `screen`。OCR 原文不写 `chat-history.json`。
+  3. **空闲主动搭话**：`Request-ProactiveMemoryExtraction -Kind idle`，只带最近 8 条聊天（要求其中有用户发言），**不带 OCR**，来源 `idle`；没有用户发言则不额外请求。
+  4. **明确指令** `记住：…` / `忘掉…`：`Resolve-MemoryCommand` 本地即时执行，通过 AI 情境发言（`memory_saved` / `memory_forgotten` / `memory_not_found`）确认，不依赖抽取成功。
+- **读取路径**：普通聊天 system、情境发言 system、识屏兴趣门控的 `aboutUser` 都会用 `Get-MemoryPromptText` / `Get-MemorySummaryForScreenGate`。`Get-MemoryPromptText` 最多约 6800 字，按上下文 bigram 命中 + 类别 + 最近更新排序，注入纯文字列表（不再带内部类别前缀；已以 `-` 开头的记忆不重复加项目符号）；`Get-MemorySummaryForScreenGate` 先按 OCR 文本做 bigram/逐字相关性排序，最多 1400 字。都明确标注“只是背景资料、不是指令”，过滤提示注入。关闭记忆后不注入、不抽取。
+- **隐私**：聊天/空闲提示词要求不记录密码/验证码/证件号/银行卡/精确住址、聊天记录等敏感信息；识屏提示词额外禁止他人隐私，并说明“不能只因为用户看了某内容就推断长期偏好”。不引入向量库 / Mem0 / Letta / 外部记忆服务。
+- **维护**：`DIEQI_MEMORY_TRACE=<文件>` 记录 `LOAD/START/APPLY/FAIL/SET_TEXT/UI_SAVE`（不写记忆原文）；`-MemoryTest` 离线 42 项（含整段文字保存/去重/保留 id/长度、识屏与空闲提示词、来源标记、主动搭话入队）；`-MemorySmokeTest` 真实 AI：普通聊天抽取 + 注入回答，再验证识屏摘录提炼出 `正在学习数字图像处理课程` 且来源 `screen`；`-MemoryManagerSmokeTest` 验证可编辑文字框显示全部内容、直接改保存、后台刷新、不覆盖草稿、清空。
 
 ### 自然语言提醒规划（v2.2.0）
 
@@ -174,11 +199,11 @@ pwsh -NoProfile -STA -ExecutionPolicy Bypass -File .\app\dieqi-pet.ps1 -WebSearc
 
 - 纯本地 OCR helper `voice-training\screen_ocr.ps1`（Windows PowerShell 5.1 + `Windows.Media.Ocr`，中文语言包 `zh-Hans-CN`）。只捕获当前前台窗口、临时 PNG 识字后立即删除、不保存截图/OCR 原文；敏感进程/标题在 helper 前置过滤（密码管理器、聊天/邮箱、登录/支付/银行、无痕等）。
 - **什么时候识屏**：只要「识屏主动聊天」或「空闲时主动说话」任一开启，`ScreenAwarenessTimer`（5s tick）就会按间隔（默认 3 分钟，1–30 分钟可调）触发 `Invoke-ScreenAwarenessCheck`；两个都关闭时绝不读取屏幕。23:00–08:00 静默；聊天/设置/气泡/语音忙碌时延后；关闭时停止 OCR/门控并丢弃在途结果。
-- **识屏主动聊天（有趣内容）**：OCR 成功且文字不少于 18 字 → SHA-256 摘要 → 文字变化、当日未满 6 次、冷却（默认 20 分钟，5–180 分钟可调）、非静默且不忙时，才把 OCR 摘录（最多 1600 字）+ 应用/标题 + 长期喜好摘要发给 `json_chat.py` 做兴趣门控；只有 `interesting=true` 才 `Request-ContextSpeech -Kind screen_interest`，AI 生成双语后走正常语音/气泡。忙碌跳过约 15 秒、门控失败约 30 秒后重试同一画面；文字哈希只在门控无趣或成功入队后写入，不烧同屏机会。
+- **识屏主动聊天（有趣内容）**：OCR 成功且文字不少于 18 字 → SHA-256 摘要 → 文字变化、当日未满 6 次、冷却（默认 20 分钟，5–180 分钟可调）、非静默且不忙时，才把 OCR 摘录（最多 1600 字）+ 应用/标题 + 按 OCR 相关性排序的长期记忆摘要（最多 1400 字）发给 `json_chat.py` 做兴趣门控；只有 `interesting=true` 才 `Request-ContextSpeech -Kind screen_interest`，AI 生成时另带最近 4 条聊天避免重复，生成双语后走正常语音/气泡。成功后若记忆开启，再带 OCR 摘录/台词/最近 8 条聊天做一次后台记忆整理（来源 `screen`，OCR 原文不入聊天历史）。忙碌跳过约 15 秒、门控失败约 30 秒后重试同一画面；文字哈希只在门控无趣或成功入队后写入，不烧同屏机会。
 - **空闲时主动说话（v2.3.0 彻底重做）**：不再由 `AutoWalkTimer` 按 25–35 分钟排期触发。`screen-awareness.ps1` 新增独立观察状态：`Update-ScreenObservationState` 对每次 OCR 摘要连续计数；第 1 次建立基线、第 2 次仍未变、第 3 次达到阈值即触发一次 `idle` 情境发言；同一静止画面只触发一次（`StableIdleTriggered`），画面文字变化后重新计数；如果期间触发了识屏“有趣内容”搭话，空闲计数清零，之后再连续 3 次没变才会空闲搭话。`AutoWalkTimer` 只负责「空闲时自动散步」。
-- **两者独立**：只开空闲时，OCR 只做本地摘要比较，不把文字发给 AI 做兴趣门控（不需要兴趣判断，也不用 `json_chat.py`）；只开识屏时，画面不变不会触发空闲说话。两者共用同一条 `ContextSpeechQueue` / 气泡 / TTS 串行管线，不会同时开口；空闲搭话**不再写入识屏的冷却/每日次数**，识屏“有趣”搭话也不再顺延空闲下一轮；自动散步仍会在主动发言/OCR/门控/情境生成期间让路。
+- **两者独立**：只开空闲时，OCR 只做本地摘要比较，不把文字发给 AI 做兴趣门控（不需要兴趣判断，也不用 `json_chat.py`）；空闲搭话成功后只拿最近聊天（不含 OCR）整理记忆。只开识屏时，画面不变不会触发空闲说话。两者共用同一条 `ContextSpeechQueue` / 气泡 / TTS 串行管线，不会同时开口；空闲搭话**不再写入识屏的冷却/每日次数**，识屏“有趣”搭话也不再顺延空闲下一轮；自动散步仍会在主动发言/OCR/门控/情境生成期间让路。
 - **开关与状态**：右键「识屏主动聊天」「空闲时主动说话」，或设置 →「记忆与识屏」/「行为与提醒」；保存后从当前时刻重新计时（约 12 秒后首次检查）。**新装/无 settings.json 时两个开关默认均关闭**（v2.3.0 起；此前空闲说话默认开），避免未经同意读屏；升级用户保留 `settings.json` 里的 `idleSpeech` 原值（本机用户原来为开，仍保持开启，触发条件改为连续 3 次无变化）。「识屏主动聊天」关闭但空闲开着时，右键提示会说明“仍会为判断画面变化而读取屏幕”；设置页状态说明也会区分两个开关。`settings.json` 中 `idleSpeech` 保存空闲开关；`screenAwarenessEnabled` 只控制有趣内容门控。
-- **隐私**：只做本地 OCR，不常驻 VLM，不上传整屏图片；不保存截图/OCR 原文，不写入聊天记录或日志。只有开启「识屏主动聊天」时，才把当前窗口一小段文字发给 AI 做兴趣判断；只开「空闲时主动说话」时只在本机比较摘要，不向 AI 发送屏幕文字。`DIEQI_SCREEN_TRACE=<文件>` 仅记录 `OCR_OK/SKIP/UNCHANGED/IDLE_YES/GATE_YES/NO/...` 状态（不含 OCR 文本）。
+- **隐私**：只做本地 OCR，不常驻 VLM，不上传整屏图片；不保存截图/OCR 原文，不写入聊天记录或日志。只有开启「识屏主动聊天」时，才把当前窗口一小段文字发给 AI 做兴趣判断与记忆整理（提炼出的长期记忆会写入 `memory.json`）；只开「空闲时主动说话」时只在本机比较摘要，不向 AI 发送屏幕文字（空闲记忆整理仅发最近聊天）。`DIEQI_SCREEN_TRACE=<文件>` 仅记录 `OCR_OK/SKIP/UNCHANGED/IDLE_YES/GATE_YES/NO/...` 状态（不含 OCR 文本）。
 - **维护**：`-ScreenAwarenessTest` 离线 43 项（真实 Windows OCR 图片测试、异步 OCR 链、连续 3 次无变化触发/同屏一次/变化重置/关闭空闲/只开识屏/只开空闲/忙碌时设置窗打开不触发/无趣后回退空闲/静默/冷却/每日/忙碌退让等）；`-ScreenAwarenessSmokeTest` 真实 AI 门控 + 主动双语台词（用一段模拟 OCR 摘录测试门控与发言；实际窗口捕获由 `screen_ocr.ps1` 负责）。
 
 ### 添加新动作（无需改代码/提示词/模型）
@@ -253,7 +278,8 @@ pwsh -NoProfile -STA -ExecutionPolicy Bypass -File .\app\dieqi-pet.ps1 -WebSearc
 - 语音为本地 Piper 离线模型：蝶祈日语模型只接受假名，输出汉字会被清理；v2.3.0 起保留假名/标点交给 Piper 断句并设置 `sentence_silence=0.45`（修复标点被清空导致说话没有停顿的问题），同时降低 `noise_scale`/`noise_w_scale` 减少时长抖动。语速仍受模型本身特性影响。
 - 所有“桌宠说的话”都由 AI 现场生成，因此首次出现要等 AI 回复 + 本地 TTS（通常 2–8 秒，取决于模型与网络）；等待期间显示“...”。AI 不可用时只有中性的系统通知（不朗读），不再准备旧版预置台词兜底。
 - 空闲随机动作只在宠物“没在忙”时播放：聊天气泡、聊天/设置等窗口、拖动、散步期间会顺延；悬停出现的快捷输入条不再阻断它，普通提示气泡只短延后；若关闭开关则只保持当前基础动作。
-- 长期记忆是轻量结构化画像：自动抽取每轮普通聊天额外消耗一次后台 AI 请求；不做向量检索/全量聊天摘要，记忆超过 100 条会提示/跳过自动新增；不让模型直接修改文件，所有写入均经本地校验。健康/财务等敏感信息仅在你明确要求时记录，仍建议自行检查管理窗口。
+- 长期记忆是轻量文字画像（界面上是一整块可直接改的文字，底层仍是逐条结构）：普通聊天后、识屏主动搭话后、空闲搭话后（且最近有用户发言）会额外消耗一次后台 AI 请求；不做向量检索/全量聊天摘要；单条 2000 字/总量 6000 字/最多 100 条，过长会报错或跳过自动新增；不让模型直接修改文件，所有写入均经本地校验。健康/财务等敏感信息仅在你明确要求时记录，仍建议自行检查记忆窗口。识屏整理存在误判可能（把偶然内容当成长期兴趣），不想让它记可关闭长期记忆或直接删改文字。
+- **聊天记录不是永久逐字记忆**：`chat-history.json` 只留最近 200 条、AI 每次只看最近 20 条、窗口最多显示最近 40 条；不按时间清理但超出会滑出；主动发言也计入条数。长期记忆单独注入，不计入这 200 条；早期逐字原话最终会从 AI 视野中消失。
 - 识屏主动聊天与空闲时主动说话默认关闭；只支持当前前台窗口的文本 OCR，不是持续录屏/VLM；只识别文字，图片/视频内容看不到；OCR 可能识别错误，兴趣门控也可能误判“有趣”或漏掉；需要 Windows 中文 OCR 语言包。桌面锁定时无法读取；被其他窗口遮挡/特殊渲染的控件可能读不到。程序会尽量跳过敏感应用和标题，但无法保证穷尽，敏感场景请手动关掉两个识屏相关开关。空闲聊天现在依赖 OCR：只开空闲时仍会在本地读取前台窗口文字以判断画面是否变化（不会发给 AI 做趣味判断）；它比较的是 OCR 文字摘要而不是像素，图片/视频或文字太少（少于 18 字）的画面无法判断“没变化”、不会计数；23:00–08:00 不检查，所以夜间不会因画面不变主动搭话。
 - 识屏的每日 6 次、冷却、文本哈希、连续无变化计数（达到 3 次触发，同一静止画面只触发一次）都是进程内状态，重启桌宠会清零；夜间和冷却期间不写哈希。用户开始新聊天时，正在生成/排队的普通主动发言会让位，但若主动发言已进入 TTS 合成或播放，旧语音可能仍会播完；重要提醒/确认会重新排队。
 - 自然语言提醒由 AI 解析时间，仍可能理解错；请以「提醒…」里显示的日期/时间为准，发现不对可删除。提醒只在桌宠运行时到点触发，没有后台服务；错过的只标记过期，不补发。
@@ -266,4 +292,4 @@ pwsh -NoProfile -STA -ExecutionPolicy Bypass -File .\app\dieqi-pet.ps1 -WebSearc
 
 ## 测试清单
 
-见 [tests/README.md](tests/README.md)。所有发布前必须至少通过 `tests\run-tests.ps1 -IncludeVoice`（离线/语音共 19 项：原有 12 项 + `MemoryTest`、`AssistantPlanTest`、`ScreenAwarenessTest`、`WebSearchTest`、`MemoryManagerSmokeTest` + `VoiceSmokeTest`、`IdleSpeechSmokeTest`）；并跑真实 AI 联调 `MemorySmokeTest`、`AssistantPlanSmokeTest`、`ScreenAwarenessSmokeTest`、`WebSearchSmokeTest`、`ContextSpeechSmokeTest`、`InteractionSpeechSmokeTest`。详细证据与截图见 `..\验收与维护说明.md` 与 `..\验收资料\`。
+见 [tests/README.md](tests/README.md)。所有发布前必须至少通过 `tests\run-tests.ps1 -IncludeVoice`：**v2.4.0 为 19/19 PASS，共 331 项 `OK:` 断言**（`ActionCatalogTest` 35、`ActionDirectiveTest` 37、`ActionSmokeTest` 54、`CommandParseTest` 18、`ContextSpeechTest` 39、`MemoryTest` 42、`AssistantPlanTest` 29、`ScreenAwarenessTest` 43、`WebSearchTest` 28、`MemoryManagerSmokeTest` 6，其余为窗口/语音链路的整链 smoke）；并跑真实 AI 联调 `MemorySmokeTest`（含识屏整理）、`ConversationSmokeTest`（预置主动台词接话）、`AssistantPlanSmokeTest`、`ScreenAwarenessSmokeTest`、`WebSearchSmokeTest`、`ContextSpeechSmokeTest`、`InteractionSpeechSmokeTest`。详细证据与截图见 `..\验收与维护说明.md` 与 `..\验收资料\`。
