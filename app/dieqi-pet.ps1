@@ -28,6 +28,7 @@
     [switch]$ActionDirectiveTest,
     [switch]$ActionSmokeTest,
     [switch]$EmptyStateSmokeTest,
+    [switch]$UiScreensTest,
     [switch]$UpdateHelperTest,
     [string]$DataDirectory = "",
     [string]$CapturePath
@@ -94,6 +95,7 @@ $script:LastUiException = $null
 [System.Windows.Forms.Application]::add_ThreadException({
     param($sender, $eventArgs)
     $script:LastUiException = $eventArgs.Exception
+    if ([bool]$script:IsTestMode) { Write-Host ("UI线程异常: " + $eventArgs.Exception.ToString()) }
     try {
         if (-not [string]::IsNullOrWhiteSpace($script:DataRoot)) {
             $logPath = Join-Path $script:DataRoot "error.log"
@@ -339,16 +341,20 @@ namespace Hujisheng
 
         public static int Apply(IntPtr hwnd)
         {
+            return Apply(hwnd, 0x0026262E);
+        }
+
+        // borderColor：COLORREF（0x00BBGGRR），默认墨色 #2E2626，与界面 2px 墨线同色；
+        // 传 0xFFFFFFFE（DWMWA_COLOR_NONE）可彻底关闭系统描边。
+        public static int Apply(IntPtr hwnd, int borderColor)
+        {
             if (hwnd == IntPtr.Zero) return -1;
             int round = 2; // DWMWCP_ROUND
             int result = 1;
             try { result = DwmSetWindowAttribute(hwnd, 33, ref round, 4); } catch { result = 1; }
             try
             {
-                int dark = 1;
-                DwmSetWindowAttribute(hwnd, 20, ref dark, 4);
-                // 边框颜色跟主题走（COLORREF：0x00BBGGRR）
-                int border = 0x003D4933;
+                int border = borderColor;
                 DwmSetWindowAttribute(hwnd, 34, ref border, 4);
             }
             catch { }
@@ -371,6 +377,12 @@ namespace Hujisheng
         [DllImport("user32.dll")]
         private static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
 
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+
+        [DllImport("user32.dll")]
+        private static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+
         public FramelessFrame(Form form, bool resizable)
         {
             _form = form;
@@ -383,11 +395,17 @@ namespace Hujisheng
         {
             try
             {
+                if (handle == IntPtr.Zero) return;
                 int style = GetWindowLong(handle, -16);
                 style |= 0x00040000; // WS_THICKFRAME（DWM 圆角与边缘缩放的前提）
                 style |= 0x00C00000; // WS_CAPTION
                 SetWindowLong(handle, -16, style);
                 SetWindowPos(handle, IntPtr.Zero, 0, 0, 0, 0, 0x0027); // FRAMECHANGED|NOMOVE|NOSIZE|NOZORDER
+                if (Handle != handle)
+                {
+                    if (Handle != IntPtr.Zero) ReleaseHandle();
+                    AssignHandle(handle); // 必须挂上本 NativeWindow，WM_NCCALCSIZE / WM_NCHITTEST 才会生效
+                }
             }
             catch { }
         }
@@ -399,8 +417,48 @@ namespace Hujisheng
                 m.Result = IntPtr.Zero;
                 return;
             }
+            // 窗体带 WS_CAPTION 只是为了让 DWM 给圆角/阴影；窗口失活时系统会试图重画非客户区标题栏，
+            // 结果把一条原生标题栏盖在自绘内容顶上（切到倒计时/弹出气泡失焦时最容易出现）。
+            // 这里屏蔽所有非客户区绘制与激活框刷新，标题栏永远不会被画出来。
+            if (m.Msg == 0x0086) // WM_NCACTIVATE
+            {
+                m.Result = (IntPtr)1;
+                return;
+            }
+            if (m.Msg == 0x0085 || m.Msg == 0x00AE || m.Msg == 0x00AF) // WM_NCPAINT / WM_NCUAHDRAWCAPTION / WM_NCUAHDRAWFRAME
+            {
+                m.Result = IntPtr.Zero;
+                return;
+            }
             if (m.Msg == 0x0084) // WM_NCHITTEST
             {
+                if (_resizable)
+                {
+                    // 无边框窗体的 Form 默认永远返回 HTCLIENT；这里自己按窗口外沿 6px 判定缩放区。
+                    long lp = m.LParam.ToInt64();
+                    int sx = (short)(lp & 0xFFFF);
+                    int sy = (short)((lp >> 16) & 0xFFFF);
+                    RECT r;
+                    if (GetWindowRect(Handle, out r))
+                    {
+                        int bx = 6, by = 6;
+                        bool left = sx >= r.Left && sx < r.Left + bx;
+                        bool right = sx <= r.Right && sx > r.Right - bx;
+                        bool top = sy >= r.Top && sy < r.Top + by;
+                        bool bottom = sy <= r.Bottom && sy > r.Bottom - by;
+                        int hit = 1; // HTCLIENT
+                        if (top && left) hit = 13; // HTTOPLEFT
+                        else if (top && right) hit = 14; // HTTOPRIGHT
+                        else if (bottom && left) hit = 16; // HTBOTTOMLEFT
+                        else if (bottom && right) hit = 17; // HTBOTTOMRIGHT
+                        else if (left) hit = 10; // HTLEFT
+                        else if (right) hit = 11; // HTRIGHT
+                        else if (top) hit = 12; // HTTOP
+                        else if (bottom) hit = 15; // HTBOTTOM
+                        m.Result = (IntPtr)hit;
+                        return;
+                    }
+                }
                 base.WndProc(ref m);
                 if (!_resizable)
                 {
@@ -410,6 +468,11 @@ namespace Hujisheng
                         m.Result = (IntPtr)1; // HTCLIENT
                     }
                 }
+                return;
+            }
+            if (m.Msg == 0x00A3) // WM_NCLBUTTONDBLCLK：拖动标题区双击时不要触发系统最大化
+            {
+                m.Result = IntPtr.Zero;
                 return;
             }
             base.WndProc(ref m);
@@ -969,8 +1032,8 @@ function Get-DefaultPetProfile {
 {
   "name": "蝶祈",
   "appTitle": "蝶祈桌宠",
-  "version": "2.4.0",
-  "versionLabel": "v2.4.0",
+  "version": "2.5.0",
+  "versionLabel": "v2.5.0",
   "dataDirectory": "DieqiDesktopPet",
   "tempFilePrefix": "dieqi",
   "voicePort": 9881,
@@ -1467,6 +1530,9 @@ $script:MorningReminderEnabled = $true
 $script:NightReminderEnabled = $true
 $script:MorningReminderTime = "08:30"
 $script:NightReminderTime = "23:30"
+$script:QuietHoursEnabled = $true
+$script:QuietHoursStart = "23:00"
+$script:QuietHoursEnd = "08:00"
 $script:LastMorningDate = ""
 $script:LastNightDate = ""
 $script:TodosPath = Join-Path $script:SettingsDirectory "todos.json"
@@ -1660,6 +1726,9 @@ function Save-Settings {
             nightReminderEnabled = [bool]$script:NightReminderEnabled
             morningReminderTime = [string]$script:MorningReminderTime
             nightReminderTime = [string]$script:NightReminderTime
+            quietHoursEnabled = [bool]$script:QuietHoursEnabled
+            quietHoursStart = [string]$script:QuietHoursStart
+            quietHoursEnd = [string]$script:QuietHoursEnd
             memoryEnabled = [bool]$script:MemoryEnabled
             screenAwarenessEnabled = [bool]$script:ScreenAwarenessEnabled
             screenAwarenessIntervalMinutes = [int]$script:ScreenAwarenessIntervalMinutes
@@ -1715,7 +1784,7 @@ function Load-Reminders {
         return
     }
     try {
-        $data = Get-Content -Raw -LiteralPath $script:RemindersPath | ConvertFrom-Json
+        $data = Get-Content -Raw -Encoding UTF8 -LiteralPath $script:RemindersPath | ConvertFrom-Json
         $now = [DateTime]::Now
         $script:Reminders = @()
         $expiredNow = @()
@@ -1854,7 +1923,7 @@ function Restore-Settings {
             return
         }
 
-        $settings = Get-Content -Raw -LiteralPath $script:SettingsPath | ConvertFrom-Json
+        $settings = Get-Content -Raw -Encoding UTF8 -LiteralPath $script:SettingsPath | ConvertFrom-Json
         if ([int]$settings.version -notin @(12, 13, 14, 15, 16)) {
             Set-PetSize $script:DefaultWidth
             Reset-PetPosition
@@ -1898,6 +1967,15 @@ function Restore-Settings {
         }
         if ($null -ne $settings.nightReminderTime) {
             $script:NightReminderTime = [string]$settings.nightReminderTime
+        }
+        if ($null -ne $settings.quietHoursEnabled) {
+            $script:QuietHoursEnabled = [bool]$settings.quietHoursEnabled
+        }
+        if ($null -ne $settings.quietHoursStart) {
+            $script:QuietHoursStart = [string]$settings.quietHoursStart
+        }
+        if ($null -ne $settings.quietHoursEnd) {
+            $script:QuietHoursEnd = [string]$settings.quietHoursEnd
         }
         if ($null -ne $settings.memoryEnabled) {
             $script:MemoryEnabled = [bool]$settings.memoryEnabled
@@ -1973,7 +2051,7 @@ function Load-AiConfig {
     $config = $null
     if (Test-Path -LiteralPath $script:AiConfigPath) {
         try {
-            $config = Get-Content -Raw -LiteralPath $script:AiConfigPath | ConvertFrom-Json
+            $config = Get-Content -Raw -Encoding UTF8 -LiteralPath $script:AiConfigPath | ConvertFrom-Json
         }
         catch {
             $config = $null
@@ -1982,7 +2060,7 @@ function Load-AiConfig {
     if (($null -eq $config -or [string]::IsNullOrWhiteSpace([string]$config.apiUrl)) -and
         (Test-Path -LiteralPath $script:FallbackAiConfigPath)) {
         try {
-            $config = Get-Content -Raw -LiteralPath $script:FallbackAiConfigPath | ConvertFrom-Json
+            $config = Get-Content -Raw -Encoding UTF8 -LiteralPath $script:FallbackAiConfigPath | ConvertFrom-Json
         }
         catch {
             $config = $null
@@ -2086,7 +2164,7 @@ function Save-ApiKey {
 function Load-ChatHistory {
     try {
         if (Test-Path -LiteralPath $script:ChatHistoryPath) {
-            $data = Get-Content -Raw -LiteralPath $script:ChatHistoryPath | ConvertFrom-Json
+            $data = Get-Content -Raw -Encoding UTF8 -LiteralPath $script:ChatHistoryPath | ConvertFrom-Json
             # chat-history.json 只保留最近 200 条消息（用户/助手/主动搭话都算一条）。
             $script:ChatHistory = @($data | Select-Object -Last 200)
             return
@@ -3344,8 +3422,42 @@ namespace HujishengSmoke
         [DllImport("user32.dll")]
         static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
 
+        [DllImport("user32.dll")]
+        static extern int GetSystemMetrics(int index);
+
         [StructLayout(LayoutKind.Sequential)]
         private struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+
+        // 连窗口四周一圈桌面一起截（看 DWM 圆角/阴影/透明合成是否干净）
+        public static bool CapturePadded(IntPtr hwnd, string path, int pad)
+        {
+            IntPtr old = SetThreadDpiAwarenessContext(new IntPtr(-4));
+            try
+            {
+                RECT r;
+                if (!GetWindowRect(hwnd, out r)) { return false; }
+                int sw = GetSystemMetrics(0);
+                int sh = GetSystemMetrics(1);
+                int x = Math.Max(0, r.Left - pad);
+                int y = Math.Max(0, r.Top - pad);
+                int x2 = Math.Min(sw, r.Right + pad);
+                int y2 = Math.Min(sh, r.Bottom + pad);
+                int w = x2 - x;
+                int h = y2 - y;
+                if (w < 1 || h < 1) { return false; }
+                using (Bitmap bmp = new Bitmap(w, h))
+                {
+                    using (Graphics g = Graphics.FromImage(bmp))
+                    {
+                        g.CopyFromScreen(x, y, 0, 0, new Size(w, h));
+                    }
+                    bmp.Save(path, ImageFormat.Png);
+                }
+                return true;
+            }
+            catch { return false; }
+            finally { SetThreadDpiAwarenessContext(old); }
+        }
 
         public static bool Capture(IntPtr hwnd, string path)
         {
@@ -3416,6 +3528,20 @@ namespace HujishengSmoke
     finally {
         $bitmap.Dispose()
     }
+}
+
+
+function Save-ScreenRegionScreenshot {
+    param(
+        [System.Windows.Forms.Control]$Control,
+        [string]$Path,
+        [int]$Padding = 24
+    )
+    if ($null -eq $Control -or $Control.Width -lt 1 -or $Control.Height -lt 1) { return }
+    $asForm = $Control -as [System.Windows.Forms.Form]
+    if ($null -eq $asForm -or -not $asForm.Visible -or $asForm.IsDisposed) { return }
+    if (-not ("HujishengSmoke.NativeCapture" -as [type])) { return }
+    try { [void][HujishengSmoke.NativeCapture]::CapturePadded($asForm.Handle, $Path, $Padding) } catch { }
 }
 
 function Get-CaptureVariantPath {
@@ -6014,13 +6140,9 @@ function Add-ContextSpeechToChatHistory {
     }
     try { Save-ChatHistory } catch { }
     if ($null -ne $script:ChatHistoryBox -and -not $script:ChatHistoryBox.IsDisposed) {
-        if ((Get-PetLanguageMode) -eq "zh" -or [string]::IsNullOrWhiteSpace($En)) {
-            Append-ChatLine -Speaker $script:PetName -Text $Zh
-        }
-        else {
-            Append-ChatLine -Speaker (Get-PetText "ui.speakerZh") -Text $Zh
-            Append-ChatLine -Speaker (Get-PetText "ui.speakerEn") -Text $En
-        }
+        $contextForeign = ""
+        if ((Get-PetLanguageMode) -ne "zh" -and -not [string]::IsNullOrWhiteSpace($En)) { $contextForeign = $En }
+        Append-ChatLine -Speaker $script:PetName -Text $Zh -Foreign $contextForeign
     }
 }
 
@@ -8198,16 +8320,11 @@ function Complete-ChatRequest {
             })
         }
         $script:LastChatSources = @($chatSources)
-        if ($speechMode -eq "zh") {
-            Append-ChatLine -Speaker $script:PetName -Text $Bilingual.zh -Sources $chatSources
+        $assistantForeign = ""
+        if ($speechMode -ne "zh" -and -not [string]::IsNullOrWhiteSpace($Bilingual.en)) {
+            $assistantForeign = [string]$Bilingual.en
         }
-        else {
-            $hasForeignLine = -not [string]::IsNullOrWhiteSpace($Bilingual.en)
-            Append-ChatLine -Speaker (Get-PetText "ui.speakerZh") -Text $Bilingual.zh -Sources $(if ($hasForeignLine) { @() } else { $chatSources })
-            if ($hasForeignLine) {
-                Append-ChatLine -Speaker (Get-PetText "ui.speakerEn") -Text $Bilingual.en -Sources $chatSources
-            }
-        }
+        Append-ChatLine -Speaker $script:PetName -Text ([string]$Bilingual.zh) -Foreign $assistantForeign -Sources $chatSources
         if ($null -ne $script:ChatStatusLabel -and -not $script:ChatStatusLabel.IsDisposed) {
             $searchCount = if ($context.PSObject.Properties.Name -contains "ResponseSearchCount") { [int]$context.ResponseSearchCount } else { 0 }
             $script:ChatStatusLabel.Text = if ($searchCount -gt 0) { "回答完成 · 已联网搜索" } else { "回答完成" }
@@ -8530,11 +8647,25 @@ function Receive-ChatApiProcess {
             Complete-ChatRequestCleanup
             return
         }
-        $message = if (-not [string]::IsNullOrWhiteSpace($stderr)) {
-            $stderr.Trim()
+        # Python 助手失败时会把 {"ok":false,"error":"..."} 写到 stdout 并以非零码退出；
+        # 此前只读 stderr，导致真实原因（如 HTTP 429 限流、超时）被吞成笼统的“AI 请求失败。”。
+        $message = ""
+        if (-not [string]::IsNullOrWhiteSpace($stderr)) {
+            $message = $stderr.Trim()
         }
-        else {
-            "AI 请求失败。"
+        elseif (-not [string]::IsNullOrWhiteSpace($stdout)) {
+            try {
+                $errorPayload = $stdout | ConvertFrom-Json
+                if ($null -ne $errorPayload -and $errorPayload.PSObject.Properties.Name -contains "error") {
+                    $message = [string]$errorPayload.error
+                }
+            }
+            catch {
+                $message = ""
+            }
+        }
+        if ([string]::IsNullOrWhiteSpace($message)) {
+            $message = "AI 请求失败。"
         }
         Complete-ChatRequestFailure -Message $message
         Complete-ChatRequestCleanup
@@ -8968,6 +9099,13 @@ function Send-ChatText {
     $history = @($script:ChatHistory | Select-Object -Last $limit | ForEach-Object {
         [pscustomobject]@{ role = $_.role; content = $_.content }
     })
+    # 截取最近 $limit 条后，开头有可能落在 assistant（例如历史刚好 20 条、又追加了本轮用户发言，
+    # 取最后 20 条会把第一条 user 挤掉）。DeepSeek 会以 400 “an assistant message must follow a
+    # user message” 拒绝这种序列，导致用户聊到第 11 轮后每条都报“连接失败”。这里丢掉开头落单的
+    # assistant，保证请求总是以 user 开始。
+    while ($history.Count -gt 1 -and [string]$history[0].role -ne "user") {
+        $history = @($history | Select-Object -Skip 1)
+    }
     # DeepSeek 官方联网搜索：给本轮用户消息附一条仅用于本次请求的提示（不写入聊天历史）。
     # 实测完整人设 + 两行输出 + 动作标记提示下，模型容易“只说要查”而不真正调用工具；
     # 这条提示放在用户消息末尾，只是提醒“需要时真的调用”，普通闲聊仍由模型判断不搜。
@@ -10020,182 +10158,12 @@ function New-MenuItem {
     return $item
 }
 
-$walkItem = New-MenuItem -Text "立即散步" -OnClick {
-    Note-Interaction
-    if ($script:IsWalking) { Stop-Walking } else { Start-Walking }
-}
-$chatItem = New-MenuItem -Text "和我说话…" -OnClick {
-    Note-Interaction
-    Open-ChatWindow
-}
-$aiSettingsItem = New-MenuItem -Text "设置…" -OnClick {
-    Note-Interaction
-    Show-AiSettingsDialog -Page "ai"
-}
-$voiceToggleItem = New-MenuItem -Text "声音" -Checkable $true -Checked $true -OnClick {
-    $script:VoiceEnabled = $voiceToggleItem.Checked
-    if ($script:VoiceEnabled) {
-        try { Ensure-VoiceApi } catch { }
-    }
-    Save-Settings
-    Show-TransientSpeechBubble -Text $(if ($script:VoiceEnabled) { "声音已开启" } else { "声音已关闭" })
-}
-$todoItem = New-MenuItem -Text "待办事项…" -OnClick {
-    Note-Interaction
-    Show-TodoManagerWindow
-}
-$memoryItem = New-MenuItem -Text "记忆与习惯…" -OnClick {
-    Note-Interaction
-    Show-MemoryManagerWindow
-}
-$reminderItem = New-MenuItem -Text "提醒…" -OnClick {
-    Note-Interaction
-    Show-ReminderManagerWindow
-}
-$countdownItem = New-MenuItem -Text "倒计时…" -OnClick {
-    Note-Interaction
-    # 有进行中的倒计时则直接看进度，否则进入设置。
-    if ($null -ne $script:CountdownEndsAt -and $script:CountdownEndsAt -gt [DateTime]::Now) {
-        Show-CountdownStatusWindow
-    }
-    else {
-        Show-CountdownDialog
-    }
-}
-$autoWalkItem = New-MenuItem -Text "空闲时自动散步" -Checkable $true -Checked $true -OnClick {
-    $script:AutoWalkEnabled = $autoWalkItem.Checked
-    Note-Interaction
-    Save-Settings
-    Show-TransientSpeechBubble -Text $(if ($script:AutoWalkEnabled) { "散步已开启，空闲时我会四处走走" } else { "散步已关闭，我会安静待着" })
-}
-$idleSpeechItem = New-MenuItem -Text "空闲时主动说话" -Checkable $true -Checked $false -OnClick {
-    $script:IdleSpeechEnabled = $idleSpeechItem.Checked
-    Note-Interaction
-    Save-Settings
-    if (-not $script:IdleSpeechEnabled) {
-        $script:ScreenAwarenessStableIdleTriggered = $false
-    }
-    if ($script:ScreenAwarenessTimer -and -not $script:ScreenAwarenessTimer.Enabled) {
-        if ($script:ScreenAwarenessEnabled -or $script:IdleSpeechEnabled) {
-            Restart-ScreenAwarenessFromSettings -ResetSchedule $true
-        }
-    }
-    Show-TransientSpeechBubble -Text $(if ($script:IdleSpeechEnabled) { "主动说话已开启：连续 3 次识屏画面没变时，我会主动找你搭话" } else { "主动说话已关闭：不会因画面久未变化而搭话；识屏聊天不受影响" })
-}
-$screenAwareItem = New-MenuItem -Text "识屏主动聊天" -Checkable $true -Checked $false -OnClick {
-    $script:ScreenAwarenessEnabled = $screenAwareItem.Checked
-    Note-Interaction
-    Save-Settings
-    Restart-ScreenAwarenessFromSettings -ResetSchedule $true
-    if ($script:ScreenAwarenessEnabled) {
-        Show-TransientSpeechBubble -Text "识屏主动聊天已开启：每 $($script:ScreenAwarenessIntervalMinutes) 分钟在本地看一次当前窗口，只在有意思时找你；23:00–08:00 不打扰。"
-    }
-    elseif ($script:IdleSpeechEnabled) {
-        Show-TransientSpeechBubble -Text "识屏主动聊天已关闭；空闲时主动说话仍会为判断画面变化而读取屏幕。"
-    }
-    else {
-        Show-TransientSpeechBubble -Text "识屏主动聊天已关闭，不再读取屏幕。"
-    }
-}
-$webSearchItem = New-MenuItem -Text "联网搜索" -Checkable $true -Checked $true -OnClick {
-    $script:WebSearchEnabled = $webSearchItem.Checked
-    Note-Interaction
-    Save-Settings
-    if ($script:WebSearchEnabled -and -not (Test-WebSearchSupported -Config (Load-AiConfig))) {
-        Show-TransientSpeechBubble -Text "联网搜索已开启，但仅 DeepSeek 官方 deepseek-flash 支持；当前配置会自动跳过"
-    }
-    elseif ($script:WebSearchEnabled) {
-        Show-TransientSpeechBubble -Text "联网搜索已开启：普通聊天会按需联网；说「别搜」可跳过当次"
-    }
-    else {
-        Show-TransientSpeechBubble -Text "联网搜索已关闭，不再联网查询"
-    }
-}
-$idleActionItem = New-MenuItem -Text "空闲时随机播放动作" -Checkable $true -Checked $true -OnClick {
-    $script:IdleActionRandomEnabled = $idleActionItem.Checked
-    Note-Interaction
-    Schedule-NextIdleAction
-    Save-Settings
-    Show-TransientSpeechBubble -Text $(if ($script:IdleActionRandomEnabled) { "随机动作已开启，每 $($script:IdleActionIntervalMinutes) 分钟随机播放一个动作" } else { "随机动作已关闭，只保持当前基础动作" })
-}
-$actionMenuItem = New-MenuItem -Text "动作" -OnClick $null
-$actionMenuItem.DropDownItems.Add([System.Windows.Forms.ToolStripMenuItem]::new("加载中…")) | Out-Null
-$smallerItem = New-MenuItem -Text "缩小" -OnClick { Set-PetSize ($script:Form.Width - 7) }
-$largerItem = New-MenuItem -Text "放大" -OnClick { Set-PetSize ($script:Form.Width + 7) }
-$defaultSizeItem = New-MenuItem -Text "默认大小" -OnClick { Set-PetSize $script:DefaultWidth }
-$resetItem = New-MenuItem -Text "回到右下角" -OnClick { Reset-PetPosition }
-$topmostItem = New-MenuItem -Text "始终置顶" -Checkable $true -Checked $true -OnClick {
-    $script:Form.TopMost = $topmostItem.Checked
-    Save-Settings
-}
-$updateItem = New-MenuItem -Text "检查更新" -OnClick {
-    Note-Interaction
-    Start-AppUpdateCheck -Manual $true
-}
-$versionItem = New-MenuItem -Text ("版本 " + (Get-AppVersionLabel)) -Enabled $false
-$exitItem = New-MenuItem -Text "退出桌宠" -OnClick {
-    Save-Settings
-    $script:Form.Close()
-}
+# ===== 新版界面（2026-12-27 UI 改版）=====
+# 放在全部旧界面函数定义之后加载：同名函数覆盖旧实现；旧实现保留在主脚本里方便对照与回退。
+. (Join-Path $PSScriptRoot "ui-kit.ps1")
 
-$contextMenu = [System.Windows.Forms.ContextMenuStrip]::new()
-$contextMenu.Font = [System.Drawing.Font]::new("Microsoft YaHei UI", 9)
-$contextMenu.ShowImageMargin = $false
-$contextMenu.Padding = [System.Windows.Forms.Padding]::new(5)
-$contextMenu.Renderer = [System.Windows.Forms.ToolStripProfessionalRenderer]::new([PetMenuColorTable]::new())
-$contextMenu.Items.Add($chatItem) | Out-Null
-$contextMenu.Items.Add($memoryItem) | Out-Null
-$contextMenu.Items.Add($todoItem) | Out-Null
-$contextMenu.Items.Add($reminderItem) | Out-Null
-$contextMenu.Items.Add($countdownItem) | Out-Null
-$contextMenu.Items.Add([System.Windows.Forms.ToolStripSeparator]::new()) | Out-Null
-$contextMenu.Items.Add($actionMenuItem) | Out-Null
-$contextMenu.Items.Add($walkItem) | Out-Null
-$contextMenu.Items.Add($autoWalkItem) | Out-Null
-$contextMenu.Items.Add($idleSpeechItem) | Out-Null
-$contextMenu.Items.Add($screenAwareItem) | Out-Null
-$contextMenu.Items.Add($webSearchItem) | Out-Null
-$contextMenu.Items.Add($idleActionItem) | Out-Null
-$contextMenu.Items.Add([System.Windows.Forms.ToolStripSeparator]::new()) | Out-Null
-$contextMenu.Items.Add($aiSettingsItem) | Out-Null
-$contextMenu.Items.Add($voiceToggleItem) | Out-Null
-$contextMenu.Items.Add([System.Windows.Forms.ToolStripSeparator]::new()) | Out-Null
-$contextMenu.Items.Add($smallerItem) | Out-Null
-$contextMenu.Items.Add($largerItem) | Out-Null
-$contextMenu.Items.Add($defaultSizeItem) | Out-Null
-$contextMenu.Items.Add([System.Windows.Forms.ToolStripSeparator]::new()) | Out-Null
-$contextMenu.Items.Add($resetItem) | Out-Null
-$contextMenu.Items.Add($topmostItem) | Out-Null
-$contextMenu.Items.Add([System.Windows.Forms.ToolStripSeparator]::new()) | Out-Null
-$contextMenu.Items.Add($updateItem) | Out-Null
-$contextMenu.Items.Add($versionItem) | Out-Null
-$contextMenu.Items.Add($exitItem) | Out-Null
-$contextMenu.Add_Opening({
-    Note-Interaction
-    $walkItem.Text = if ($script:IsWalking) { "停下散步" } else { "立即散步" }
-    # 右键菜单的每个开关都把当前状态写进标题，不能只靠一个可能看不清的勾。
-    $autoWalkItem.Text = "空闲时自动散步（当前：$(Get-OnOffWord ([bool]$script:AutoWalkEnabled))）"
-    $idleSpeechItem.Text = "空闲时主动说话（当前：$(Get-OnOffWord ([bool]$script:IdleSpeechEnabled))）"
-    $screenAwareItem.Text = "识屏主动聊天（当前：$(Get-OnOffWord ([bool]$script:ScreenAwarenessEnabled))）"
-    $webSearchItem.Text = "联网搜索（当前：$(Get-OnOffWord ([bool]$script:WebSearchEnabled))）"
-    $idleActionItem.Text = "空闲时随机播放动作（当前：$(Get-OnOffWord ([bool]$script:IdleActionRandomEnabled))）"
-    $topmostItem.Text = "始终置顶（当前：$(Get-OnOffWord ([bool]$script:Form.TopMost))）"
-    $voiceToggleItem.Text = "声音（当前：$(Get-OnOffWord ([bool]$script:VoiceEnabled))）"
-    $autoWalkItem.Checked = $script:AutoWalkEnabled
-    $idleSpeechItem.Checked = $script:IdleSpeechEnabled
-    $screenAwareItem.Checked = $script:ScreenAwarenessEnabled
-    $webSearchItem.Checked = $script:WebSearchEnabled
-    $idleActionItem.Checked = $script:IdleActionRandomEnabled
-    $topmostItem.Checked = $script:Form.TopMost
-    $voiceToggleItem.Checked = $script:VoiceEnabled
-    Update-UpdateMenuLabel
-    # 每次打开菜单都重新扫描动作目录，新增动作无需重启即可出现在“动作”菜单中。
-    $actionMenuItem.DropDownItems.Clear()
-    foreach ($action in @(Get-ActionCatalog -Refresh | Where-Object { $_.Interactive })) {
-        $actionMenuItem.DropDownItems.Add((New-ActionMenuItem -Action $action)) | Out-Null
-    }
-})
-$script:Form.ContextMenuStrip = $contextMenu
+Initialize-DieqiContextMenu
+$script:Form.ContextMenuStrip = $script:contextMenu
 
 $script:MovementTimer.Add_Tick({
     if (-not $script:IsWalking) { return }
@@ -10487,6 +10455,21 @@ $script:Form.Add_FormClosed({
         $script:TodoManagerWindow.Close()
     }
     Hide-TodoBubble
+    # 悬浮窗（气泡/倒计时/待办/快捷输入）的绘制处理器都是脚本块。主窗体关闭后进程即将退出，
+    # 若这些隐藏窗体还活着，进程收尾阶段系统再派发一次 WM_PAINT 时运行空间已销毁，
+    # 会弹出 “Microsoft .NET Framework 未经处理的异常：此线程中没有可用于运行脚本的运行空间”。
+    # 因此随主窗体一起释放，并把脚本引用清空。
+    foreach ($overlayForm in @($script:SpeechBubbleForm, $script:CountdownBubbleForm, $script:TodoBubbleForm, $script:QuickInputForm)) {
+        if ($null -ne $overlayForm -and -not $overlayForm.IsDisposed) {
+            try { $overlayForm.Dispose() } catch { }
+        }
+    }
+    $script:SpeechBubbleForm = $null
+    $script:SpeechBubblePanel = $null
+    $script:SpeechBubbleMessageLabel = $null
+    $script:CountdownBubbleForm = $null
+    $script:TodoBubbleForm = $null
+    $script:QuickInputForm = $null
     if ($null -ne $script:TrayIcon) {
         $script:TrayIcon.Visible = $false
         $script:TrayIcon.Dispose()
@@ -10646,7 +10629,7 @@ if ($ChatSmokeTest) {
     $bilingual = ConvertFrom-BilingualReply -Reply $reply
     Write-Host "Chat smoke reply zh: $($bilingual.zh)"
     Write-Host "Chat smoke reply en: $($bilingual.en)"
-    exit 0
+    [Environment]::Exit(0)
 }
 
 if ($InteractionSpeechSmokeTest) {
@@ -11061,7 +11044,7 @@ if ($QuickChatSmokeTest) {
         Start-Sleep -Milliseconds 20
     }
     if ($null -eq $script:SpeechBubbleForm -or -not $script:SpeechBubbleForm.Visible) {
-        throw "Quick chat did not show the speech bubble."
+        throw "Quick chat did not show the speech bubble. busy=$($script:ChatBusy) bubbleForm=$($null -ne $script:SpeechBubbleForm) phase=$($script:SpeechBubblePhase) uiErr=$($script:LastUiException) queue=$($script:ChatSendQueue.Count)"
     }
     if (-not $script:ChatBusy -or $sendElapsed -gt 800) {
         throw "Quick chat did not return to the UI thread promptly. elapsed=$sendElapsed ms"
@@ -11106,7 +11089,7 @@ if ($QuickChatSmokeTest) {
     }
     if ($script:SpeechBubbleFullText -notmatch "(原文|English)" -or
         $script:SpeechBubbleFullText -notmatch "中文") {
-        throw "Speech bubble did not contain foreign text and Chinese text."
+        throw "Speech bubble did not contain foreign text and Chinese text. full=[$($script:SpeechBubbleFullText)] phase=[$($script:SpeechBubblePhase)]"
     }
     $message = $script:ChatHistory |
         Where-Object { $_.role -eq "assistant" } |
@@ -11140,8 +11123,9 @@ if ($QuickChatSmokeTest) {
     Hide-SpeechBubble
     $script:QuickInputForm.Close()
     $script:ChatForm.Dispose()
+    $script:AllowClose = $true
     $script:Form.Close()
-    exit 0
+    [Environment]::Exit(0)
 }
 
 if ($IdleSpeechSmokeTest) {
@@ -11229,7 +11213,7 @@ if ($IdleSpeechSmokeTest) {
     Hide-SpeechBubble
     $script:AllowClose = $true
     $script:Form.Close()
-    exit 0
+    [Environment]::Exit(0)
 }
 
 if ($TodoSmokeTest) {
@@ -11333,17 +11317,15 @@ if ($ContextSpeechTest) {
         $menuTexts = @($contextMenu.Items | ForEach-Object {
             if ($_ -is [System.Windows.Forms.ToolStripSeparator]) { "---" } else { [string]$_.Text }
         })
-        & $check "右键一级菜单不含旧 AI 接口设置" (-not ($menuTexts -contains "AI 接口设置"))
-        & $check "右键提供统一入口 设置… 与 声音" (($menuTexts -contains "设置…") -and ($menuTexts -contains "声音"))
-        & $check "右键前五项为互动工具" ((@($menuTexts[0..4]) -join "|") -eq "和我说话…|记忆与习惯…|待办事项…|提醒…|倒计时…") (($menuTexts[0..4]) -join "|")
-        & $check "右键提供识屏主动聊天开关" ($menuTexts -contains "识屏主动聊天")
-        & $check "旧导入声音模型/清除聊天记忆不在右键" (-not ($menuTexts -contains "导入声音模型") -and -not ($menuTexts -contains "清除聊天记忆"))
-        # 打开右键菜单时，每个开关标题都动态带上「当前：开/关」。
+        & $check "右键为精简用户版 8 项（含分隔线）" (($menuTexts -join "|") -eq "和我说话…|待办事项…|提醒与倒计时…|记忆与习惯…|动作|---|声音：开|设置…|---|退出桌宠") ($menuTexts -join "|")
+        & $check "右键不再出现开发/调试入口" (-not ($menuTexts -contains "检查更新") -and -not ($menuTexts -contains "空闲时随机播放动作") -and -not ($menuTexts -contains "识屏主动聊天") -and -not ($menuTexts -contains "立即散步") -and -not ($menuTexts -contains "回到右下角") -and -not ($menuTexts -contains "缩小") -and -not ($menuTexts -contains "放大") -and -not ($menuTexts -contains "默认大小"))
+        & $check "右键动作项不再挂旧子菜单" (@($actionMenuItem.DropDownItems).Count -eq 0)
+        # 打开右键菜单时，声音标题按当前开关状态显示「声音：开/关」。
         $menuOpening = $contextMenu.GetType().GetMethod("OnOpening", [System.Reflection.BindingFlags]::Instance -bor [System.Reflection.BindingFlags]::NonPublic)
         if ($null -ne $menuOpening) {
             $menuOpening.Invoke($contextMenu, @([System.ComponentModel.CancelEventArgs]::new()))
             $openedMenuTexts = @($contextMenu.Items | Where-Object { $_ -isnot [System.Windows.Forms.ToolStripSeparator] } | ForEach-Object { [string]$_.Text })
-            & $check "右键开关标题显示当前开/关状态" (@($openedMenuTexts | Where-Object { $_ -match '^空闲时主动说话（当前：[开关]）$' }).Count -eq 1 -and @($openedMenuTexts | Where-Object { $_ -match '^识屏主动聊天（当前：[开关]）$' }).Count -eq 1 -and @($openedMenuTexts | Where-Object { $_ -match '^联网搜索（当前：[开关]）$' }).Count -eq 1) (($openedMenuTexts | Where-Object { $_ -match '当前：' }) -join ' | ')
+            & $check "声音标题显示当前开/关状态" (@($openedMenuTexts | Where-Object { $_ -match '^声音：[开关]$' }).Count -eq 1 -and $openedMenuTexts -contains "声音：$(Get-OnOffWord ([bool]$script:VoiceEnabled))") (($openedMenuTexts) -join ' | ')
         }
         else {
             & $check "右键可触发 Opening 以刷新开关状态" $false
@@ -11699,30 +11681,14 @@ if ($VoiceLibrarySmokeTest) {
 
 if ($SettingsSmokeTest) {
     $script:SettingsCaptureTimer = [System.Windows.Forms.Timer]::new()
-    $script:SettingsCaptureTimer.Interval = if ($env:HUJISHENG_KEEP_SETTINGS_OPEN) {
-        30000
-    }
-    else {
-        900
-    }
+    $script:SettingsCaptureTimer.Interval = if ($env:DIEQI_KEEP_SETTINGS_OPEN -or $env:HUJISHENG_KEEP_SETTINGS_OPEN) { 30000 } else { 1100 }
     $script:SettingsCaptureTimer.Add_Tick({
         $script:SettingsCaptureTimer.Stop()
         if (-not [string]::IsNullOrWhiteSpace($CapturePath) -and
             $null -ne $script:ActiveSettingsDialog) {
-            $script:ActiveSettingsDialog.ClientSize = [System.Drawing.Size]::new(1360, 1000)
-            [System.Windows.Forms.Application]::DoEvents()
             Save-ControlScreenshot `
                 -Control $script:ActiveSettingsDialog `
                 -Path (Get-CaptureVariantPath -BasePath $CapturePath -Suffix "settings")
-            # 最小尺寸 1120x920：验证输入列宽收缩后不再溢出卡片右缘（贴边裁切修复），
-            # 同时给底部新增的随机动作设置留足高度。
-            $script:ActiveSettingsDialog.ClientSize = [System.Drawing.Size]::new(1120, 920)
-            [System.Windows.Forms.Application]::DoEvents()
-            Start-Sleep -Milliseconds 200
-            [System.Windows.Forms.Application]::DoEvents()
-            Save-ControlScreenshot `
-                -Control $script:ActiveSettingsDialog `
-                -Path (Get-CaptureVariantPath -BasePath $CapturePath -Suffix "settings-min")
         }
         if ($null -ne $script:ActiveSettingsDialog) {
             $script:ActiveSettingsDialog.Close()
@@ -11797,7 +11763,7 @@ if ($VoiceSmokeTest) {
     Write-Host "Voice smoke output: $target"
     Hide-SpeechBubble
     & (Join-Path $PSScriptRoot "stop-voice-api.ps1")
-    exit 0
+    [Environment]::Exit(0)
 }
 
 if ($ActionCatalogTest) {
@@ -12095,52 +12061,89 @@ if ($ActionSmokeTest) {
         Update-IdleActionTimer
         & $check "AI 动作结束回到 idle" ($script:CurrentActionId -eq "idle" -and -not $script:IsTemporaryAction) "current=$($script:CurrentActionId)"
 
-        # 设置窗真实控件：开关/间隔 -> 保存 -> 写入 settings.json -> 关闭后到点不播放。
+        # 新版偏好设置窗（S6，用户版 4 组卡片）：开关 / 时间 / 免打扰 -> 保存 -> 写入 settings.json -> 关闭后到点不播放。
         $script:IdleActionRandomEnabled = $true
-        $script:IdleActionIntervalMinutes = 3
+        $script:IdleActionIntervalMinutes = 5
+        $script:ScreenAwarenessIntervalMinutes = 4
+        $script:ScreenAwarenessCooldownMinutes = 15
+        $script:MemoryEnabled = $true
+        $defaultMateWidth = [int]$script:Form.Width
         Show-AiSettingsDialog
         [System.Windows.Forms.Application]::DoEvents()
         $ui = $script:SettingsUi
         & $check "设置窗已打开" ($null -ne $ui)
-        & $check "设置窗为 6 页新结构" ((@($script:SettingsNav.Keys) -join ",") -eq "ai,language,behavior,memory,voice,advanced") "keys=$(@($script:SettingsNav.Keys) -join ',')"
-        & $check "设置窗显示随机动作开关" ($null -ne $ui.IdleActionRandomCheck)
-        & $check "设置窗显示当前 3 分钟间隔" ([string]$ui.IdleActionIntervalBox.Text -eq "3") "text=$($ui.IdleActionIntervalBox.Text)"
-        & $check "设置窗显示长期记忆与识屏开关" ($null -ne $ui.MemoryCheck -and $null -ne $ui.ScreenCheck -and [string]$ui.ScreenIntervalBox.Text -eq "3" -and [string]$ui.ScreenCooldownBox.Text -eq "20")
-        & $check "识屏默认关闭" ([bool]$ui.ScreenCheck.Tag.Checked -eq $false -and $ui.ScreenStateLabel.Text -match '关闭')
-        & $check "设置窗显示空闲聊天新规则说明" ($ui.IdleSpeechStateLabel.Text -match '画面久未变化|识屏聊天仍可独立工作|连续 3 次')
-        & $check "设置窗显示联网搜索总开关与当前配置状态" ($null -ne $ui.WebSearchCheck -and [bool]$ui.WebSearchCheck.Tag.Checked -eq $true -and $ui.WebSearchStateLabel.Text -match '开启' -and $ui.WebSearchStateLabel.Text -match '联网')
-        & $check "随机动作状态文字说明会回到当前基础动作" ($ui.IdleActionStateLabel.Text -match '开启' -and $ui.IdleActionStateLabel.Text -match '当前基础动作') "text=$($ui.IdleActionStateLabel.Text)"
-        & $check "设置窗顶部显示当前状态汇总" ($null -ne $ui.StatusSummaryLabel -and $ui.StatusSummaryLabel.Text -match '^当前状态：' -and $ui.StatusSummaryLabel.Text -match '空闲对话：关' -and $ui.StatusSummaryLabel.Text -match '识屏聊天：关' -and $ui.StatusSummaryLabel.Text -match '联网搜索：开' -and $ui.StatusSummaryLabel.Text -match '长期记忆：开') "text=$($ui.StatusSummaryLabel.Text)"
-        & $check "每个开关都带当前开/关文字（无障碍属性）" ($ui.IdleSpeechCheck.AccessibleName -match '当前：关' -and $ui.ScreenCheck.AccessibleName -match '当前：关' -and $ui.WebSearchCheck.AccessibleName -match '当前：开') "idle=$($ui.IdleSpeechCheck.AccessibleName)"
+        & $check "新版设置窗为卡片式布局（含角色设定，旧 6 页导航已移除）" ($null -eq $script:SettingsNav -and $null -ne $ui.PersonaBox -and $null -ne $ui.IdleSpeechCheck -and $null -ne $ui.ScreenCheck -and $null -ne $ui.WebSearchCheck -and $null -ne $ui.IdleActionRandomCheck -and $null -ne $ui.VoiceCheck -and $null -ne $ui.TopMostCheck -and $null -ne $ui.QuietCheck -and $null -ne $ui.SizeSegmented -and $null -ne $ui.MorningTimeBox -and $null -ne $ui.NightTimeBox -and $null -ne $ui.QuietRangeBox)
+        & $check "新版设置窗不再显示旧开发参数输入（动作间隔/识屏间隔/冷却）" (-not $ui.ContainsKey("IdleActionIntervalBox") -and -not $ui.ContainsKey("ScreenIntervalBox") -and -not $ui.ContainsKey("ScreenCooldownBox") -and -not $ui.ContainsKey("MemoryCheck") -and -not $ui.ContainsKey("AutoWalkCheck"))
+        & $check "开关初始状态与当前设置一致" ([bool]$ui.IdleSpeechCheck.Checked -eq $false -and [bool]$ui.ScreenCheck.Checked -eq $false -and [bool]$ui.WebSearchCheck.Checked -eq $true -and [bool]$ui.IdleActionRandomCheck.Checked -eq $true)
+        & $check "免打扰区间初始为 23:00–08:00 且开启" ([string]$ui.QuietRangeBox.Text -eq "23:00–08:00" -and [bool]$ui.QuietCheck.Checked -eq $true) "text=$($ui.QuietRangeBox.Text)"
+        & $check "每个开关都带当前开/关文字（无障碍属性）" ($ui.IdleSpeechCheck.AccessibleName -match '当前：关' -and $ui.ScreenCheck.AccessibleName -match '当前：关' -and $ui.WebSearchCheck.AccessibleName -match '当前：开' -and $ui.IdleActionRandomCheck.AccessibleName -match '当前：开') "idle=$($ui.IdleSpeechCheck.AccessibleName)"
         $toggleOnClick = $ui.IdleActionRandomCheck.GetType().GetMethod("OnClick", [System.Reflection.BindingFlags]::Instance -bor [System.Reflection.BindingFlags]::NonPublic)
         $toggleOnClick.Invoke($ui.IdleActionRandomCheck, @([EventArgs]::Empty))
         [System.Windows.Forms.Application]::DoEvents()
-        & $check "点击开关后状态文字变为关闭" ($ui.IdleActionStateLabel.Text -match '关闭') "text=$($ui.IdleActionStateLabel.Text)"
-        & $check "点击开关后顶部状态汇总同步变为关" ($ui.StatusSummaryLabel.Text -match '随机动作：关' -and $ui.IdleActionRandomCheck.AccessibleName -match '当前：关') "text=$($ui.StatusSummaryLabel.Text)"
+        & $check "点击开关后随机动作变为关闭" ([bool]$ui.IdleActionRandomCheck.Checked -eq $false -and $ui.IdleActionRandomCheck.AccessibleName -match '当前：关') "name=$($ui.IdleActionRandomCheck.AccessibleName)"
         $toggleOnClick.Invoke($ui.WebSearchCheck, @([EventArgs]::Empty))
         [System.Windows.Forms.Application]::DoEvents()
-        & $check "点击联网搜索开关后状态文字变为关闭" ($ui.WebSearchStateLabel.Text -match '关闭' -and -not [bool]$ui.WebSearchCheck.Tag.Checked) "text=$($ui.WebSearchStateLabel.Text)"
+        & $check "点击联网搜索开关后变为关闭" (-not [bool]$ui.WebSearchCheck.Checked -and $ui.WebSearchCheck.AccessibleName -match '当前：关')
         $toggleOnClick.Invoke($ui.WebSearchCheck, @([EventArgs]::Empty))
         [System.Windows.Forms.Application]::DoEvents()
-        & $check "再次点击联网搜索开关后恢复开启" ($ui.WebSearchStateLabel.Text -match '开启' -and [bool]$ui.WebSearchCheck.Tag.Checked) "text=$($ui.WebSearchStateLabel.Text)"
+        & $check "再次点击联网搜索开关后恢复开启" ([bool]$ui.WebSearchCheck.Checked -and $ui.WebSearchCheck.AccessibleName -match '当前：开')
         $toggleOnClick.Invoke($ui.ScreenCheck, @([EventArgs]::Empty))
         [System.Windows.Forms.Application]::DoEvents()
-        & $check "点击识屏开关后状态文字变为开启" ($ui.ScreenStateLabel.Text -match '开启' -and [bool]$ui.ScreenCheck.Tag.Checked) "text=$($ui.ScreenStateLabel.Text)"
-        & $check "点击识屏开关后顶部状态汇总同步变为开" ($ui.StatusSummaryLabel.Text -match '识屏聊天：开' -and $ui.ScreenCheck.AccessibleName -match '当前：开') "text=$($ui.StatusSummaryLabel.Text)"
-        $ui.ScreenIntervalBox.Text = "5"
-        $ui.ScreenCooldownBox.Text = "25"
-        $ui.IdleActionIntervalBox.Text = "7"
+        & $check "点击识屏开关后变为开启" ([bool]$ui.ScreenCheck.Checked -and $ui.ScreenCheck.AccessibleName -match '当前：开')
+        $toggleOnClick.Invoke($ui.TopMostCheck, @([EventArgs]::Empty))
         [System.Windows.Forms.Application]::DoEvents()
-        $saveOnClick = $ui.SaveButton.GetType().GetMethod("OnClick", [System.Reflection.BindingFlags]::Instance -bor [System.Reflection.BindingFlags]::NonPublic)
-        $saveOnClick.Invoke($ui.SaveButton, @([EventArgs]::Empty))
+        $wantTopMost = [bool]$ui.TopMostCheck.Checked
+        $ui.UrlBox.Text = "https://api.deepseek.com/v1"
+        $ui.ModelBox.Text = "deepseek-chat"
+        $ui.KeyBox.Text = "sk-ui-smoke-test-key"
+        $ui.PersonaBox.Text = "测试角色设定：温柔、简洁"
+        $ui.MorningTimeBox.Text = "07:45"
+        $ui.NightTimeBox.Text = "23:15"
+        $ui.QuietRangeBox.Text = "22:30–07:15"
+        $ui.SizeSegmented.Tag.SelectedIndex = 2
+        $wantLargeWidth = [int]$ui.SizeSegmented.Tag.SizeValues[2]
+        [System.Windows.Forms.Application]::DoEvents()
+        $ui.SaveButton.PerformClick()
         [System.Windows.Forms.Application]::DoEvents()
         & $check "点击保存后设置窗关闭" ($null -eq $script:SettingsUi -and -not $script:DialogOpen)
-        & $check "设置窗保存随机动作开关与间隔" (-not $script:IdleActionRandomEnabled -and $script:IdleActionIntervalMinutes -eq 7) "enabled=$($script:IdleActionRandomEnabled) minutes=$($script:IdleActionIntervalMinutes)"
-        $savedSettings = Get-Content -Raw -LiteralPath $script:SettingsPath | ConvertFrom-Json
-        & $check "随机动作设置已持久化到 settings.json" ($savedSettings.idleActionRandomEnabled -eq $false -and [int]$savedSettings.idleActionIntervalMinutes -eq 7) "enabled=$($savedSettings.idleActionRandomEnabled) minutes=$($savedSettings.idleActionIntervalMinutes)"
-        & $check "联网搜索总开关已持久化并同步右键菜单" ([bool]$savedSettings.webSearchEnabled -eq $true -and [int]$savedSettings.version -eq 16 -and [bool]$webSearchItem.Checked -eq $true -and [bool]$script:WebSearchEnabled -eq $true)
-        & $check "记忆与识屏设置已持久化到 settings.json" ([bool]$savedSettings.memoryEnabled -eq $true -and [bool]$savedSettings.screenAwarenessEnabled -eq $true -and [int]$savedSettings.screenAwarenessIntervalMinutes -eq 5 -and [int]$savedSettings.screenAwarenessCooldownMinutes -eq 25 -and [bool]$screenAwareItem.Checked -eq $true -and [bool]$script:ScreenAwarenessEnabled -eq $true -and [int]$script:ScreenAwarenessIntervalMinutes -eq 5 -and [int]$script:ScreenAwarenessCooldownMinutes -eq 25)
-        & $check "识屏设置保存后切换定时器已启动" ($script:ScreenAwarenessTimer.Enabled -eq $true)
+        & $check "保存后随机动作开关生效且到点不播放" (-not $script:IdleActionRandomEnabled -and $script:IdleActionIntervalMinutes -eq 5) "enabled=$($script:IdleActionRandomEnabled) minutes=$($script:IdleActionIntervalMinutes)"
+        & $check "界面未显示的旧参数保存时不被覆盖" ($script:IdleActionIntervalMinutes -eq 5 -and $script:ScreenAwarenessIntervalMinutes -eq 4 -and $script:ScreenAwarenessCooldownMinutes -eq 15 -and [bool]$script:MemoryEnabled -eq $true)
+        $savedSettings = Get-Content -Raw -Encoding UTF8 -LiteralPath $script:SettingsPath | ConvertFrom-Json
+        & $check "随机动作/隐藏旧参数已持久化到 settings.json" ($savedSettings.idleActionRandomEnabled -eq $false -and [int]$savedSettings.idleActionIntervalMinutes -eq 5 -and [int]$savedSettings.screenAwarenessIntervalMinutes -eq 4 -and [int]$savedSettings.screenAwarenessCooldownMinutes -eq 15)
+        & $check "联网搜索总开关已持久化并同步旧菜单变量" ([bool]$savedSettings.webSearchEnabled -eq $true -and [int]$savedSettings.version -eq 16 -and [bool]$webSearchItem.Checked -eq $true -and [bool]$script:WebSearchEnabled -eq $true)
+        & $check "识屏设置已持久化且定时器启动" ([bool]$savedSettings.screenAwarenessEnabled -eq $true -and [bool]$screenAwareItem.Checked -eq $true -and [bool]$script:ScreenAwarenessEnabled -eq $true -and $script:ScreenAwarenessTimer.Enabled -eq $true)
+        & $check "作息时间保存生效" ($script:MorningReminderTime -eq "07:45" -and $script:NightReminderTime -eq "23:15" -and [bool]$savedSettings.morningReminderTime -eq "07:45" -and [bool]$savedSettings.nightReminderTime -eq "23:15")
+        & $check "免打扰区间保存生效并持久化" ($script:QuietHoursEnabled -eq $true -and $script:QuietHoursStart -eq "22:30" -and $script:QuietHoursEnd -eq "07:15" -and [bool]$savedSettings.quietHoursEnabled -eq $true -and [bool]$savedSettings.quietHoursStart -eq "22:30" -and [bool]$savedSettings.quietHoursEnd -eq "07:15")
+        & $check "免打扰判断按新时段生效（22:30–07:15）" ((Test-ScreenAwarenessQuietNow -Now ([DateTime]::new(2026, 12, 28, 23, 0, 0))) -eq $true -and (Test-ScreenAwarenessQuietNow -Now ([DateTime]::new(2026, 12, 28, 7, 14, 0))) -eq $true -and (Test-ScreenAwarenessQuietNow -Now ([DateTime]::new(2026, 12, 28, 7, 15, 0))) -eq $false -and (Test-ScreenAwarenessQuietNow -Now ([DateTime]::new(2026, 12, 28, 12, 0, 0))) -eq $false)
+        & $check "置顶开关保存生效" ([bool]$script:Form.TopMost -eq $wantTopMost)
+        & $check "蝶祈大小分段保存生效（大 = 默认 × 1.5）" ([int]$script:Form.Width -eq $wantLargeWidth -and [int]$script:Form.Width -gt $defaultMateWidth) "width=$($script:Form.Width)"
+        # 动作选择窗口（S7）：列出 17 个动作（顺序与 actions.json 一致），点击一行即切换基础动作并关闭。
+        $script:BaseActionId = "idle"
+        Show-ActionPickerWindow
+        [System.Windows.Forms.Application]::DoEvents()
+        $picker = $script:ActionPickerWindow
+        & $check "动作选择窗已打开" ($null -ne $picker)
+        $pickerItems = @(Get-UiActionPickerItems)
+        & $check "角色设定输入框内容保存到 ai-config.json" ([string](Load-AiConfig).personaPrompt -eq "测试角色设定：温柔、简洁") "persona=$((Load-AiConfig).personaPrompt)"
+        & $check "动作选择列出全部 17 个动作且顺序与设计一致" ($pickerItems.Count -eq 17 -and $pickerItems[0].Name -eq "待机" -and $pickerItems[1].Name -eq "工作中" -and $pickerItems[16].Name -eq "抱枕头睡觉") "count=$($pickerItems.Count) first=$($pickerItems[0].Name) last=$($pickerItems[-1].Name)"
+        if ($null -ne $picker) {
+            $scrollPanel = @($picker.Controls | Where-Object { $_ -is [System.Windows.Forms.Panel] -and $_.AutoScroll }) | Select-Object -First 1
+            $rowPanels = @()
+            if ($null -ne $scrollPanel -and $scrollPanel.Controls.Count -gt 0) { $rowPanels = @($scrollPanel.Controls[0].Controls) }
+            & $check "动作选择窗每行一个动作（17 行）" ($rowPanels.Count -eq 17) "rows=$($rowPanels.Count)"
+            $smileRow = $rowPanels | Where-Object { $null -ne $_.Tag -and [string]$_.Tag.Id -eq "smile" } | Select-Object -First 1
+            if ($null -ne $smileRow) {
+                $clickUp = $smileRow.GetType().GetMethod("OnMouseUp", [System.Reflection.BindingFlags]::Instance -bor [System.Reflection.BindingFlags]::NonPublic)
+                $clickUp.Invoke($smileRow, @([System.Windows.Forms.MouseEventArgs]::new([System.Windows.Forms.MouseButtons]::Left, 1, 20, 20, 0)))
+                [System.Windows.Forms.Application]::DoEvents()
+                & $check "点击动作行切换基础动作并关闭窗口" ($script:BaseActionId -eq "smile" -and $null -eq $script:ActionPickerWindow) "base=$($script:BaseActionId)"
+            }
+            else {
+                & $check "动作选择窗包含「微微一笑」行" $false
+            }
+        }
+        Set-ActionBase -Id "idle" | Out-Null
+        Set-PetSize $script:DefaultWidth
         # 清理：测试结束前关闭识屏，避免本测试残留定时器；不影响正式用户设置（测试使用隔离数据目录）。
         $script:ScreenAwarenessEnabled = $false
         Restart-ScreenAwarenessFromSettings
@@ -12157,6 +12160,7 @@ if ($ActionSmokeTest) {
     catch {
         $script:ActionTestFailures++
         Write-Host "FAIL: exception $($_.Exception.Message) @ $($_.InvocationInfo.ScriptLineNumber)"
+        Write-Host ("STACK: " + $_.ScriptStackTrace)
     }
     $fail = $script:ActionTestFailures
     Write-Host "ActionSmokeTest: $(if ($fail -eq 0) { 'PASS' } else { "FAIL ($fail)" })"
@@ -12207,6 +12211,260 @@ if ($EmptyStateSmokeTest) {
         Write-Host "EmptyStateSmokeTest: FAIL - $($_.Exception.Message)"
         [Environment]::Exit(1)
     }
+}
+
+if ($UiScreensTest) {
+    # 新版 UI 总览冒烟：逐屏打开 S1 悬浮气泡/快捷输入、S2 聊天、S3 待办、S4 提醒与倒计时、S5 记忆、S6 偏好设置、S7 动作选择。
+    # 验证窗口能打开、关键内容/尺寸正确、绘制期间无未处理 UI 异常；-CapturePath 时逐屏截图对照设计稿。
+    $script:VoiceEnabled = $false
+    $script:IdleSpeechEnabled = $false
+    $script:AutoWalkEnabled = $false
+    $script:IdleActionRandomEnabled = $false
+    $script:OpeningGreetingPlayed = $true
+    $script:UiScreensFailures = 0
+    $checkUi = {
+        param([string]$Name, [bool]$Condition, [string]$Detail = "")
+        if ($Condition) { Write-Host "OK:   $Name" }
+        else {
+            $script:UiScreensFailures++
+            Write-Host "FAIL: $Name $Detail"
+        }
+    }
+    $shotUi = {
+        param([object]$Control, [string]$Suffix)
+        if (-not [string]::IsNullOrWhiteSpace($CapturePath) -and $null -ne $Control -and -not $Control.IsDisposed) {
+            Save-ControlScreenshot -Control $Control -Path (Get-CaptureVariantPath -BasePath $CapturePath -Suffix $Suffix)
+            # 同时截窗口外扩 24px 的真实桌面（含 DWM 圆角/阴影/透明合成），用于核对白边与圆角平滑度。
+            try {
+                $scrPath = Get-CaptureVariantPath -BasePath $CapturePath -Suffix ("scr-" + $Suffix)
+                Save-ScreenRegionScreenshot -Control $Control -Path $scrPath -Padding 24
+            }
+            catch { Write-Host "screen region capture skipped: $($_.Exception.Message)" }
+        }
+    }
+    $settleUi = {
+        param([int]$Ms = 220)
+        [System.Windows.Forms.Application]::DoEvents()
+        Start-Sleep -Milliseconds $Ms
+        [System.Windows.Forms.Application]::DoEvents()
+    }
+    try {
+        $script:Form.Show()
+        [System.Windows.Forms.Application]::DoEvents()
+        $script:OpeningGreetingTimer.Stop()
+        $script:LastUiException = $null
+
+        # ---------- S1 双语气泡 ----------
+        $script:SpeechBubbleShowName = $true
+        Show-SpeechBubbleThinking -Kind "chat"
+        $script:SpeechBubbleFullText = "原文`r`nおつかれさま、少し休んだら？`r`n`r`n中文`r`n辛苦啦，要不要稍微休息一下？"
+        $script:SpeechBubbleRevealedText = $script:SpeechBubbleFullText
+        $script:SpeechBubblePhase = "complete"
+        Set-SpeechBubbleSize -MeasurementText $script:SpeechBubbleFullText
+        Set-SpeechBubbleMessage -Text $script:SpeechBubbleFullText
+        & $settleUi 260
+        $bubbleOk = ($null -ne $script:SpeechBubbleForm -and $script:SpeechBubbleForm.Visible -and $script:SpeechBubbleForm.Width -gt 160 -and $script:SpeechBubbleForm.Height -gt 60)
+        & $checkUi "S1 气泡显示为纸感圆角气泡（含尖角轮廓）" $bubbleOk "w=$($script:SpeechBubbleForm.Width) h=$($script:SpeechBubbleForm.Height)"
+        $script:SpeechBubbleForm.Location = [System.Drawing.Point]::new([Math]::Max(0, [int](($script:Form.Left - 120))), [Math]::Max(0, [int]($script:Form.Top - 140)))
+        & $settleUi 120
+        & $checkUi "S1 气泡为分层窗口且不再用 Region 裁剪（无锯齿白边）" ($null -eq $script:SpeechBubbleForm.Region)
+        & $shotUi $script:SpeechBubbleForm "s1-bubble"
+        Hide-SpeechBubble
+        [System.Windows.Forms.Application]::DoEvents()
+
+        # 思考中的气泡：三个圆点必须完整落在气泡内（之前漏算行高导致省略号溢出）
+        Show-SpeechBubbleThinking -Kind "chat"
+        & $settleUi 220
+        $thinkModel = Get-UiBubbleModel -Text "..." -ShowName $true
+        $thinkBottomNeed = [int]$thinkModel.PadTop + [int]$thinkModel.NameH + [int]$thinkModel.GapName + [int]$thinkModel.DotsH
+        $thinkBodyH = [int]$thinkModel.Height - [int]$thinkModel.TailHeight
+        & $checkUi "S1 思考气泡的圆点行完整落在气泡主体内" ($thinkBottomNeed -le ($thinkBodyH - 6)) "need=$thinkBottomNeed body=$thinkBodyH h=$($thinkModel.Height)"
+        & $shotUi $script:SpeechBubbleForm "s1-thinking"
+        Hide-SpeechBubble
+        [System.Windows.Forms.Application]::DoEvents()
+
+        # ---------- S1 快捷输入条 ----------
+        Show-QuickInput
+        & $settleUi 200
+        $quickOk = ($null -ne $script:QuickInputForm -and $script:QuickInputForm.Visible -and $script:QuickInputBox.Tag.ShowingPlaceholder -and $script:QuickInputBox.Text -match '和.*说点什么')
+        & $checkUi "S1 快捷输入条可见且显示占位提示" $quickOk "text=$($script:QuickInputBox.Text)"
+        & $shotUi $script:QuickInputForm "s1-quick"
+        Hide-QuickInput
+
+        # ---------- S2 聊天窗口 ----------
+        $script:ChatHistory = @()
+        Open-ChatWindow
+        & $settleUi 150
+        Append-ChatLine -Speaker (Get-PetText "ui.speakerSelf") -Text "今天代码终于写完啦"
+        Append-ChatLine -Speaker $script:PetName -Text "辛苦啦！今天也很努力呢" -Foreign "おつかれさま！今日もよく頑張りましたね"
+        Append-ChatLine -Speaker $script:PetName -Text "辛苦啦，今天也要记得喝水哦" -Foreign "おつかれさま、水を忘れずにね" -Sources @([pscustomobject]@{ title = "DeepSeek 官方文档"; url = "https://example.com/docs" })
+        & $settleUi 300
+        $chatOk = ($null -ne $script:ChatForm -and $script:ChatForm.Visible -and $script:ChatForm.ClientSize.Width -eq 440 -and $script:ChatForm.ClientSize.Height -eq 720 -and @($script:ChatBubbleRows).Count -ge 3)
+        & $checkUi "S2 聊天窗口 440×720 且消息以气泡呈现" $chatOk "size=$($script:ChatForm.ClientSize.Width)x$($script:ChatForm.ClientSize.Height) rows=$(@($script:ChatBubbleRows).Count)"
+        $mirrorOk = ($script:ChatHistoryBox.Text -match '今天代码终于写完啦' -and $script:ChatHistoryBox.Text -match '参考来源' -and $script:ChatHistoryBox.Text -match 'https://example.com/docs')
+        & $checkUi "S2 聊天文字镜像同步（含参考来源）" $mirrorOk
+        & $shotUi $script:ChatForm "s2-chat"
+        try { $script:ChatForm.Dispose() } catch { }
+        $script:ChatForm = $null
+        $script:ChatHistoryBox = $null
+        $script:ChatInputBox = $null
+        $script:ChatStatusLabel = $null
+        $script:ChatStack = $null
+        $script:ChatScrollHost = $null
+        $script:ChatVoiceButton = $null
+        $script:ChatBubbleRows = @()
+        $script:ChatBubbleNextY = 10
+        [System.Windows.Forms.Application]::DoEvents()
+
+        # ---------- S3 待办事项 ----------
+        $script:Todos = @(
+            [pscustomobject]@{ id = "ui-t1"; text = "整理本周项目周报"; done = $true; createdAt = "2026-12-27T09:00:00.000Z" },
+            [pscustomobject]@{ id = "ui-t2"; text = "回复设计评审意见"; done = $false; createdAt = "2026-12-27T09:10:00.000Z" },
+            [pscustomobject]@{ id = "ui-t3"; text = "下班前预读下周计划"; done = $false; createdAt = "2026-12-27T09:20:00.000Z" }
+        )
+        Show-TodoManagerWindow
+        & $settleUi 260
+        & $checkUi "S3 待办窗口 420×520 且渲染 3 行" ($null -ne $script:TodoManagerWindow -and $script:TodoManagerWindow.ClientSize.Width -eq 420 -and @($script:TodoRowPanels).Count -eq 3)
+        & $shotUi $script:TodoManagerWindow "s3-todo"
+        # 窗口可拖动/可缩放：左边缘命中测试应返回缩放命中（HTLEFT=10），而不是被强制成 HTCLIENT(1)
+        $todoWin = $script:TodoManagerWindow
+        $hitX = $todoWin.Left + 1
+        $hitY = $todoWin.Top + [int]($todoWin.Height / 2)
+        $hitLp = (($hitY -band 0xFFFF) -shl 16) -bor ($hitX -band 0xFFFF)
+        $hitRes = [Hujisheng.WindowDrag]::SendMessage($todoWin.Handle, 0x0084, [IntPtr]::Zero, [int]$hitLp).ToInt32()
+        & $checkUi "S3 窗口左边缘可拉伸（WM_NCHITTEST 返回缩放命中）" ($hitRes -ge 10 -and $hitRes -le 17) "hit=$hitRes"
+        & $checkUi "S3 窗口可缩小到最小尺寸且无 Region 裁剪" ($null -eq $todoWin.Region -and $todoWin.MinimumSize.Width -lt 420 -and $todoWin.MinimumSize.Height -lt 520) "min=$($todoWin.MinimumSize)"
+        $todoWin.ClientSize = [System.Drawing.Size]::new(560, 620)
+        & $settleUi 160
+        $todoRelayoutOk = ($script:TodoInputBox.Parent.Width -eq 520 -and $script:TodoInputBox.Parent.Top -eq (620 - 20 - 44) -and @($script:TodoRowPanels | Where-Object { $_.Width -eq 520 }).Count -ge 3)
+        & $checkUi "S3 窗口拉伸后输入框与待办行自适应" $todoRelayoutOk "inputW=$($script:TodoInputBox.Parent.Width) rows=$(@($script:TodoRowPanels | ForEach-Object { $_.Width }) -join ',')"
+        $script:TodoManagerWindow.Close()
+        [System.Windows.Forms.Application]::DoEvents()
+
+        # ---------- S4 提醒与倒计时 ----------
+        $script:Reminders = @(
+            [pscustomobject]@{ id = "ui-r1"; fireDate = ([DateTime]::Today.AddHours(20).AddMinutes(30)).ToString("o"); time = "20:30"; text = "喝点水，顺便起身活动一下"; fired = $false },
+            [pscustomobject]@{ id = "ui-r2"; fireDate = ([DateTime]::Today.AddDays(1).AddHours(23)).ToString("o"); time = "23:00"; text = "提醒我睡觉"; fired = $false },
+            [pscustomobject]@{ id = "ui-r3"; fireDate = ([DateTime]::Today.AddHours(1)).ToString("o"); time = "01:00"; text = "提交设计稿"; fired = $true }
+        )
+        $script:CountdownEndsAt = $null
+        Show-ReminderManagerWindow
+        & $settleUi 280
+        & $checkUi "S4 提醒窗口 440×680 且列出 3 条提醒" ($null -ne $script:ReminderManagerWindow -and $script:ReminderManagerWindow.ClientSize.Width -eq 440 -and @($script:ReminderRowPanels).Count -eq 3)
+        & $checkUi "S4 提醒页不再显示专注倒计时卡片" ($null -eq $script:ReminderFocusCard -and $null -ne $script:ReminderDurationPanel -and -not $script:ReminderDurationPanel.Visible)
+        & $shotUi $script:ReminderManagerWindow "s4-remind"
+        # 切到倒计时页：空闲态可改时长、开始按钮居中；再启动一个专注倒计时看进度环
+        if ($null -ne $script:ReminderTabControl) {
+            $script:ReminderTabControl.Tag.SelectedIndex = 1
+            $script:ReminderTabControl.Invalidate()
+            & $script:ReminderTabControl.Tag.OnSelect 1
+            & $settleUi 220
+            $startBtn = $script:ReminderBigStartButton
+            $bigCard = $script:ReminderBigCard
+            $centerDelta = [Math]::Abs(($startBtn.Left + $startBtn.Width / 2) - ($bigCard.Width / 2))
+            & $checkUi "S4 倒计时页空闲态显示时长调节与居中的开始按钮" ($script:ReminderDurationPanel.Visible -and [bool]$startBtn.Visible -and $centerDelta -le 1.5 -and [string]$script:ReminderDurationBox.Text -eq "25") "delta=$centerDelta startLeft=$($startBtn.Left) cardW=$($bigCard.Width)"
+            & $shotUi $script:ReminderManagerWindow "s4-countdown-idle"
+            $script:ReminderDurationBox.Text = "40"
+            Set-UiCountdownDurationFromBox
+            & $settleUi 120
+            $snapPreset = Get-UiCountdownSnapshot
+            & $checkUi "S4 倒计时时长可自由修改（40 分钟）" ([int]$script:CountdownPresetMinutes -eq 40 -and [string]$snapPreset.TimeText -eq "40:00" -and [string]$startBtn.Text -match '40') "preset=$($script:CountdownPresetMinutes) snap=$($snapPreset.TimeText) text=$($startBtn.Text)"
+            $script:ReminderDurationBox.Text = "25"
+            Set-UiCountdownDurationFromBox
+            & $settleUi 100
+            Start-Countdown -Minutes 25 -Label "专注写作"
+            Update-ReminderUi
+            & $settleUi 320
+            & $checkUi "S4 倒计时页可切换并显示进行中倒计时" ($script:ReminderTabCountdown.Visible -and -not $script:ReminderTabRemind.Visible)
+            & $checkUi "S4 进行中隐藏时长调节并显示取消按钮" (-not $script:ReminderDurationPanel.Visible -and [bool]$script:ReminderBigCancelButton.Visible -and -not [bool]$startBtn.Visible)
+            & $shotUi $script:ReminderManagerWindow "s4-countdown"
+            $script:CountdownEndsAt = $null
+            $script:CountdownLabel = ""
+            $script:CountdownTotalSeconds = $null
+            Hide-CountdownBubble
+        }
+        $script:ReminderManagerWindow.Close()
+        [System.Windows.Forms.Application]::DoEvents()
+
+        # ---------- S5 记忆与习惯 ----------
+        $script:Memory = @()
+        $script:MemoryLoaded = $true
+        foreach ($memText in @("希望被叫 Justin，说话轻松一点就好", "正在学习数字图像处理基础", "喜欢深夜写代码时配无糖可乐", "午休后容易犯困，可以提醒喝点水")) {
+            Add-MemoryEntry -Category "preference" -Text $memText -Source "manual" | Out-Null
+        }
+        Show-MemoryManagerWindow
+        & $settleUi 260
+        & $checkUi "S5 记忆窗口 440×520 且文本框显示全部记忆" ($null -ne $script:MemoryManagerWindow -and $script:MemoryManagerWindow.ClientSize.Width -eq 440 -and $script:MemoryTextBox.Text -match '希望被叫 Justin' -and $script:MemoryTextBox.Text -match '无糖可乐')
+        & $shotUi $script:MemoryManagerWindow "s5-memory"
+        $script:MemoryManagerWindow.ClientSize = [System.Drawing.Size]::new(580, 620)
+        & $settleUi 160
+        & $checkUi "S5 记忆窗口拉伸后编辑框/按钮自适应" ($script:MemoryTextBox.Parent.Width -eq 540 -and $script:MemoryTextBox.Parent.Height -gt 250 -and $script:MemoryCloseButton.Left -eq (580 - 42)) "editorW=$($script:MemoryTextBox.Parent.Width) editorH=$($script:MemoryTextBox.Parent.Height) close=$($script:MemoryCloseButton.Left)"
+        $script:MemoryManagerWindow.Close()
+        [System.Windows.Forms.Application]::DoEvents()
+
+        # ---------- S6 偏好设置 ----------
+        $script:ActiveSettingsDialog = $null
+        Show-AiSettingsDialog -Page "ai"
+        & $settleUi 300
+        $uiSet = $script:SettingsUi
+        & $checkUi "S6 偏好设置改为小窗（500×520）并带 5 个分页切换" ($null -ne $script:ActiveSettingsDialog -and $null -ne $uiSet -and $script:ActiveSettingsDialog.ClientSize.Width -eq 500 -and $script:ActiveSettingsDialog.ClientSize.Height -eq 520 -and $uiSet.Pages.Count -eq 5 -and $uiSet.NavButtons.Count -eq 5 -and $uiSet.Pages["ai"].Visible -and -not $uiSet.Pages["persona"].Visible -and $uiSet.NavButtons["ai"].Selected -and $null -ne $uiSet.PersonaBox -and $uiSet.PersonaBox.Multiline -and $uiSet.PersonaBox.Text.Length -gt 0) "size=$($script:ActiveSettingsDialog.ClientSize.Width)x$($script:ActiveSettingsDialog.ClientSize.Height) pages=$($uiSet.Pages.Count)"
+        & $shotUi $script:ActiveSettingsDialog "s6-settings"
+        # 切换页面：角色设定
+        $uiSet.NavButtons["persona"].PerformClick()
+        & $settleUi 220
+        & $checkUi "S6 点击导航可切到「角色设定」页" ($uiSet.Pages["persona"].Visible -and -not $uiSet.Pages["ai"].Visible -and $uiSet.NavButtons["persona"].Selected -and -not $uiSet.NavButtons["ai"].Selected -and $uiSet.ActivePage -eq "persona")
+        & $shotUi $script:ActiveSettingsDialog "s6-settings-persona"
+        # 其余分页都能切换
+        $switchOk = $true
+        foreach ($key in @("companion", "voice", "routine", "ai")) {
+            $uiSet.NavButtons[$key].PerformClick()
+            & $settleUi 100
+            if (-not $uiSet.Pages[$key].Visible -or $uiSet.ActivePage -ne $key -or -not $uiSet.NavButtons[$key].Selected) { $switchOk = $false }
+            foreach ($other in @($uiSet.Pages.Keys)) { if ($other -ne $key -and $uiSet.Pages[$other].Visible) { $switchOk = $false } }
+            if ($key -ne "ai") { & $shotUi $script:ActiveSettingsDialog ("s6-settings-" + $key) }
+        }
+        & $checkUi "S6 陪伴/声音/作息分页均可切换且互斥显示" $switchOk "active=$($uiSet.ActivePage)"
+        $settingsDlg = $script:ActiveSettingsDialog
+        $settingsDlg.ClientSize = [System.Drawing.Size]::new(680, 760)
+        & $settleUi 160
+        $wantContentW = 680 - 134 - 16
+        $wantBtnW = [int](($wantContentW - 10) / 2)
+        $wantPageH = 760 - 16 - 40 - 10 - 62
+        & $checkUi "S6 设置窗口拉伸后卡片/输入框/按钮自适应" ($uiSet.Card1.Width -eq $wantContentW -and $uiSet.UrlContainer.Width -eq ($wantContentW - 32) -and $uiSet.SaveButton.Width -eq $wantBtnW -and $uiSet.CloseButton.Left -eq (680 - 50) -and $uiSet.CardPersona.Height -eq ($wantPageH - 44) -and $uiSet.PersonaContainer.Height -eq ($wantPageH - 44 - 28)) "cardW=$($uiSet.Card1.Width) urlW=$($uiSet.UrlContainer.Width) saveW=$($uiSet.SaveButton.Width) personaH=$($uiSet.CardPersona.Height)"
+        $settingsDlg.Close()
+        [System.Windows.Forms.Application]::DoEvents()
+
+        # ---------- S7 动作选择 ----------
+        $script:BaseActionId = "idle"
+        Show-ActionPickerWindow
+        & $settleUi 260
+        & $checkUi "S7 动作选择窗口 440×900" ($null -ne $script:ActionPickerWindow -and $script:ActionPickerWindow.ClientSize.Width -eq 440 -and $script:ActionPickerWindow.ClientSize.Height -eq 900)
+        & $shotUi $script:ActionPickerWindow "s7-actions"
+        $script:ActionPickerWindow.Close()
+        [System.Windows.Forms.Application]::DoEvents()
+
+        # ---------- S8 右键菜单（字体 / 无 Region / DWM 圆角） ----------
+        $firstMenuItem = $script:contextMenu.Items[0]
+        $menuFontName = [string]$firstMenuItem.Font.Name
+        & $checkUi "右键菜单使用界面统一字体（非宋体）" ($menuFontName -match 'Noto|YaHei' -and $null -eq $script:contextMenu.Region) "font=$menuFontName"
+        $script:contextMenu.Show([System.Drawing.Point]::new(160, 150))
+        & $settleUi 260
+        & $checkUi "右键菜单可正常弹出" ([bool]$script:contextMenu.Visible)
+        if (-not [string]::IsNullOrWhiteSpace($CapturePath) -and ("HujishengSmoke.NativeCapture" -as [type])) {
+            try { [void][HujishengSmoke.NativeCapture]::CapturePadded($script:contextMenu.Handle, (Get-CaptureVariantPath -BasePath $CapturePath -Suffix "s8-menu"), 24) } catch { }
+        }
+        $script:contextMenu.Close()
+        [System.Windows.Forms.Application]::DoEvents()
+
+        & $checkUi "全过程无未处理 UI 异常" ($null -eq $script:LastUiException) "$($script:LastUiException)"
+    }
+    catch {
+        $script:UiScreensFailures++
+        Write-Host "FAIL: exception $($_.Exception.Message) @ $($_.InvocationInfo.ScriptLineNumber)"
+        Write-Host ("STACK: " + $_.ScriptStackTrace)
+    }
+    Write-Host "UiScreensTest: $(if ($script:UiScreensFailures -eq 0) { 'PASS' } else { "FAIL ($($script:UiScreensFailures))" })"
+    [Environment]::Exit($(if ($script:UiScreensFailures -eq 0) { 0 } else { 1 }))
 }
 
 if ($MemoryTest -or $AssistantPlanTest -or $ScreenAwarenessTest -or $WebSearchTest -or $MemorySmokeTest -or $AssistantPlanSmokeTest -or $ScreenAwarenessSmokeTest -or $WebSearchSmokeTest -or $MemoryManagerSmokeTest) {

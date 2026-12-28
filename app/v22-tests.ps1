@@ -852,7 +852,8 @@ if ($MemoryManagerSmokeTest) {
             if ($shown -notmatch [regex]::Escape($expected)) { throw "记忆文字框没有显示已有内容：$expected" }
         }
         if ($script:MemoryInfoLabel.Text -notmatch '已开启' -or $script:MemoryInfoLabel.Text -notmatch '共 3 条') { throw "记忆窗口状态条不对：$($script:MemoryInfoLabel.Text)" }
-        if ($script:MemoryHintLabel.Text -notmatch '直接改上面的文字') { throw "记忆窗口缺少直接编辑提示。" }
+        if ($script:MemoryNoteLabel.Text -notmatch '仅保存在本机') { throw "记忆窗口缺少底部说明。" }
+        if (-not [string]::IsNullOrEmpty([string]$script:MemoryHintLabel.Text)) { throw "刚打开记忆窗口不应显示未保存提示。" }
         if ([bool]$script:MemoryEditorDirty) { throw "刚打开记忆窗口不应标记为有未保存修改。" }
         if ($null -ne $script:LastUiException) { throw "记忆窗口绘制异常：$($script:LastUiException.Message)" }
         Write-Host "OK:   记忆窗口把当前全部记忆显示为可编辑文字（不再用列表）"

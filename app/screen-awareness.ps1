@@ -12,17 +12,47 @@ function Write-ScreenTrace {
     catch { }
 }
 
+function Get-ScreenAwarenessQuietRangeText {
+    $start = [string]$script:QuietHoursStart
+    if ([string]::IsNullOrWhiteSpace($start)) { $start = "23:00" }
+    $end = [string]$script:QuietHoursEnd
+    if ([string]::IsNullOrWhiteSpace($end)) { $end = "08:00" }
+    return "$start–$end"
+}
+
+function ConvertTo-ScreenAwarenessMinuteOfDay {
+    param([string]$Clock)
+    if ([string]::IsNullOrWhiteSpace($Clock) -or $Clock -notmatch '^(\d{1,2}):(\d{2})$') { return -1 }
+    $hh = [int]$Matches[1]
+    $mm = [int]$Matches[2]
+    if ($hh -lt 0 -or $hh -gt 23 -or $mm -lt 0 -or $mm -gt 59) { return -1 }
+    return ($hh * 60 + $mm)
+}
+
 function Test-ScreenAwarenessQuietNow {
     param([DateTime]$Now = (Get-Date))
-    # 自动化测试需要覆盖夜间门控链路；仅测试模式可显式忽略静默时段，正式运行永远按 23:00–08:00 执行。
+    # 自动化测试需要覆盖夜间门控链路；仅测试模式可显式忽略静默时段。
     if ([bool]$script:IsTestMode -and [bool]$script:ScreenAwarenessTestIgnoreQuiet) { return $false }
-    return ($Now.Hour -ge 23 -or $Now.Hour -lt 8)
+    if ($null -ne $script:QuietHoursEnabled -and -not [bool]$script:QuietHoursEnabled) { return $false }
+    $startMin = ConvertTo-ScreenAwarenessMinuteOfDay -Clock ([string]$script:QuietHoursStart)
+    $endMin = ConvertTo-ScreenAwarenessMinuteOfDay -Clock ([string]$script:QuietHoursEnd)
+    if ($startMin -lt 0) { $startMin = 23 * 60 }
+    if ($endMin -lt 0) { $endMin = 8 * 60 }
+    if ($startMin -eq $endMin) { return $false }
+    $nowMin = $Now.Hour * 60 + $Now.Minute
+    if ($startMin -lt $endMin) {
+        return ($nowMin -ge $startMin -and $nowMin -lt $endMin)
+    }
+    return ($nowMin -ge $startMin -or $nowMin -lt $endMin)
 }
 
 function Get-ScreenAwarenessNextMorning {
     param([DateTime]$Now = (Get-Date))
-    $morning = $Now.Date.AddDays(1).AddHours(8)
-    if ($Now.Hour -lt 8) { $morning = $Now.Date.AddHours(8) }
+    # 返回免打扰结束后的第一个安全时刻（默认 08:00）。
+    $endMin = ConvertTo-ScreenAwarenessMinuteOfDay -Clock ([string]$script:QuietHoursEnd)
+    if ($endMin -lt 0) { $endMin = 8 * 60 }
+    $morning = $Now.Date.AddMinutes($endMin)
+    if ($morning -le $Now) { $morning = $morning.AddDays(1) }
     return $morning.AddSeconds(20)
 }
 
@@ -271,7 +301,7 @@ function Poll-ScreenOcrJob {
 
         $now = Get-Date
         if (Test-ScreenAwarenessQuietNow -Now $now) {
-            $script:ScreenAwarenessLastStatus = "23:00–08:00 静默时段，不主动搭话"
+            $script:ScreenAwarenessLastStatus = ((Get-ScreenAwarenessQuietRangeText) + " 静默时段，不主动搭话")
             return
         }
 
@@ -458,7 +488,7 @@ function Invoke-ScreenAwarenessCheck {
     $script:ScreenAwarenessNextCheckAt = $now.AddMinutes($interval)
     if (Test-ScreenAwarenessQuietNow -Now $now) {
         $script:ScreenAwarenessNextCheckAt = Get-ScreenAwarenessNextMorning -Now $now
-        $script:ScreenAwarenessLastStatus = "23:00–08:00 静默时段，不主动搭话"
+        $script:ScreenAwarenessLastStatus = ((Get-ScreenAwarenessQuietRangeText) + " 静默时段，不主动搭话")
         return
     }
     if (Test-ScreenAwarenessBusy) {

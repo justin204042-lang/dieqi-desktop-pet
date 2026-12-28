@@ -6,7 +6,7 @@
 pwsh -NoProfile -File .\tests\run-tests.ps1 -IncludeVoice
 ```
 
-- 默认运行（17 项）：ActionCatalogTest、ActionDirectiveTest、ActionSmokeTest、EmptyStateSmokeTest、CommandParseTest、ContextSpeechTest、MemoryTest、AssistantPlanTest、ScreenAwarenessTest、WebSearchTest、SmokeTest、SettingsSmokeTest、TodoSmokeTest、ReminderSmokeTest、DialogSmokeTest、CountdownBubbleSmokeTest、MemoryManagerSmokeTest。
+- 默认运行（18 项）：ActionCatalogTest、ActionDirectiveTest、ActionSmokeTest、EmptyStateSmokeTest、CommandParseTest、ContextSpeechTest、MemoryTest、AssistantPlanTest、ScreenAwarenessTest、WebSearchTest、SmokeTest、SettingsSmokeTest、TodoSmokeTest、ReminderSmokeTest、DialogSmokeTest、CountdownBubbleSmokeTest、MemoryManagerSmokeTest、UiScreensTest（新版 UI 七屏总览：气泡/快捷输入/聊天/待办/提醒与倒计时/记忆/偏好设置/动作选择；`-CapturePath` 可逐屏截图）。
 - `-IncludeVoice` 追加 VoiceSmokeTest、IdleSpeechSmokeTest（会真实启动本地语音服务并合成 WAV）。
 - `-IncludeLive` 追加 ConversationSmokeTest、QuickChatSmokeTest、WebSearchSmokeTest（会调用真实 AI 接口、消耗少量额度；需要本机 `%LOCALAPPDATA%\DieqiDesktopPet\config` 已配置 Key，不会打印 Key）。
 
@@ -69,6 +69,18 @@ pwsh -NoProfile -STA -ExecutionPolicy Bypass -File .\app\dieqi-pet.ps1 -ScreenAw
 - **真实隔离运行**（`%TEMP%\dieqi-v221-live-idle-after`、`dieqi-v221-screen-live`）：3 分钟随机动作真实 PLAY/RESTORE trace；1 分钟识屏真实前台窗口 OCR（`chars=40`）→ 门控 YES → 双语 `screen_interest` → TTS wav。证据见 `..\验收资料\蝶祈-v2.2.1-*`。
 - **模型切换**：`ai-config.json` 使用 `deepseek-flash` + `extraBody={"thinking":{"type":"disabled"}}`，真实 chat_request / 情境/门控调用不出现 `reasoning_content`；旧名 `deepseek-chat` 已在本次切掉，安装程序模板同步更新。
 
+## v2.5.0 新增验证
+
+- **UI 七屏总览（`UiScreensTest`，默认第 18 项）**：真实打开气泡（完成态 + 思考态）、快捷输入条、聊天（440×720，含参考来源）、待办（420×520，3 行）、提醒与倒计时（440×680，提醒 3 条 + 倒计时空闲/进行中）、记忆（440×520）、偏好设置（500×520 + 5 页互斥切换）、动作选择（440×900，17 行并点击切换动作）并断言关键内容；`-CapturePath` 时同时保存控件截图与窗口外扩 24px 的真实桌面合成截图（核对 DWM 圆角/阴影/透明）。
+- **气泡不闪/不溢出**：断言气泡窗口 `Region` 为空（改用逐像素分层窗口），思考气泡圆点行高完整落在气泡主体内；屏幕截图确认四角透明无白框（修复 `GetHbitmap` 丢 alpha 后用 32bpp DIB + `UpdateLayeredWindow`）。
+- **窗口拖动/缩放**：左边缘 `WM_NCHITTEST` 返回缩放命中（10–17）；待办/记忆/设置拉伸后输入框、行宽、编辑框、卡片、底部按钮尺寸自适应；记忆窗口窄宽度按钮不重叠。
+- **提醒与倒计时**：提醒页不再有专注倒计时卡片；倒计时页空闲态显示 `− 25 + 分钟` 与水平居中的「开始 25 分钟专注」；把输入改为 40 后 `CountdownPresetMinutes=40`、`TimeText=40:00`、按钮文案同步；进行中隐藏时长调节、显示居中「取消倒计时」。
+- **角色设定**：设置窗「角色设定」页多行输入框存在且带出当前文本；`ActionSmokeTest` 改值保存后从 `ai-config.json` 读回 `personaPrompt`。
+- **右键菜单**：`ContextSpeechTest` 断言一级菜单为 8 项（含分隔线）：`和我说话…|待办事项…|提醒与倒计时…|记忆与习惯…|动作|---|声音：开|设置…|---|退出桌宠`，旧调试入口不再出现，`OnOpening` 刷新「声音：开/关」；`UiScreensTest` 断言菜单字体为界面字体、无 Region 且可弹出。
+- **隐藏旧参数不被覆盖**：`ActionSmokeTest` 断言界面不再显示动作间隔/识屏间隔/冷却/记忆开关，但保存后 `idleActionIntervalMinutes=5`、`screenAwarenessIntervalMinutes=4`、`screenAwarenessCooldownMinutes=15`、`memoryEnabled=true` 原样保留并已写入 `settings.json`。
+- **免打扰时段**：`ActionSmokeTest` 把区间改为 `22:30–07:15` 保存，断言持久化且 `Test-ScreenAwarenessQuietNow` 按新时段判断（23:00/07:14 静默，07:15/12:00 不静默）。
+- **全套**：`tests\run-tests.ps1 -IncludeVoice -PowerShellExe <Windows PowerShell 5.1>` 共 **20/20 PASS**；真实链路 `QuickChatSmokeTest`、`ConversationSmokeTest`、`WebSearchSmokeTest`、`ContextSpeechSmokeTest`、`InteractionSpeechSmokeTest`、`IdleSpeechSmokeTest`、`VoiceSmokeTest` 均通过。
+
 ## v2.4.0 新增验证
 
 - **开关状态可见**（`ActionSmokeTest`）：设置窗顶部状态汇总存在且为 `当前状态：…` 形式；每个自绘开关 `AccessibleName` 带「当前：开/关」；点击随机动作/识屏开关后汇总和徽标同步变化。`ContextSpeechTest` 通过反射触发右键 `Opening`，断言自动散步/空闲说话/识屏/联网搜索等标题都带「（当前：开/关）」。
@@ -101,8 +113,10 @@ Remove-Item Env:DIEQI_CHAT_SMOKE_PROMPT, Env:DIEQI_CHAT_SMOKE_EXPECT_ACTION
 ## 手工检查建议（每次大改版）
 
 - 双击桌宠 3 次，确认依次切换动作、画面无黑底/裁切、重新启动后仍保持所选动作。
-- 右键菜单检查：一级项顺序为「和我说话… / 记忆与习惯… / 待办事项… / 提醒… / 倒计时…」→ 动作/桌宠行为（含「识屏主动聊天」「联网搜索」等开关）→「设置… / 声音」→ 外观 → 系统；不再出现「AI 接口设置」。
-- 打开「设置…」：标题与右上角版本应与 `app\VERSION` 一致；6 页分别为 AI 与角色 / 语言与输出 / 行为与提醒 / 记忆与识屏 / 声音与存储 / 高级参数；没有「提示词 · 回应 · 文案」与语音库入口；改一个开关后点取消，确认运行状态不变。
+- 右键菜单检查（v2.5.0）：一级项为 8 项「和我说话… / 待办事项… / 提醒与倒计时… / 记忆与习惯… / 动作 / 声音：开|关 / 设置… / 退出桌宠」；不再出现旧「AI 接口设置」「提醒」「倒计时」等旧项与开发/调试入口；「动作」直接弹出动作选择窗。
+- 打开「设置…」（v2.5.0）：500×520 小窗，左侧 5 页「AI 接口 / 角色设定 / 陪伴与互动 / 声音与形象 / 作息与提醒」互斥切换；改一个开关后点取消，确认运行状态不变；拉伸窗口检查卡片/输入框/按钮自适应。
+- 界面手感（v2.5.0）：窗口四角应为平滑圆角、无白边/颗粒、可拖动标题和空白处、可拖四边/四角缩放；气泡逐字出现时不闪烁、四角透明（非白块）；思考中三个圆点完整在气泡内。
+- 提醒与倒计时（v2.5.0）：提醒页只显示提醒列表与输入框，没有专注倒计时卡片；切到「倒计时」页才能改时长（`− 25 +` 或直接输入 1–180，默认 25），开始按钮居中；开始后隐藏时长调节、显示圆环与取消按钮。
 - 「记忆与习惯…」：添加一条、编辑、删除、清空；重启后仍保留；聊天说“记住：我不吃香菜”后立即出现并确认；关闭长期记忆后确认不再注入。
 - 口语“明天晚上十一点提醒我睡觉”：确认提醒列表出现明天 23:00 / 睡觉；再说“把…删掉”确认消失；手改 reminders.json 放一条昨天 pending 后重启：应显示「已过期」且开场说明，不补发、不改到今天/明天。
 - 开启「识屏主动聊天」，在浏览器打开与长期兴趣明显相关的内容，等待一次检查（间隔/冷却按设置）；确认只在有意思时主动搭话；关闭后不再做兴趣判断；锁屏/聊天/夜间不主动。

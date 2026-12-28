@@ -17,7 +17,7 @@ $testData = Join-Path $root "tests\.test-data"
 if (Test-Path -LiteralPath $testData) { Remove-Item -LiteralPath $testData -Recurse -Force -ErrorAction SilentlyContinue }
 New-Item -ItemType Directory -Force -Path $testData | Out-Null
 
-$tests = @("ActionCatalogTest", "ActionDirectiveTest", "ActionSmokeTest", "EmptyStateSmokeTest", "CommandParseTest", "ContextSpeechTest", "MemoryTest", "AssistantPlanTest", "ScreenAwarenessTest", "WebSearchTest", "SmokeTest", "SettingsSmokeTest", "TodoSmokeTest", "ReminderSmokeTest", "DialogSmokeTest", "CountdownBubbleSmokeTest", "MemoryManagerSmokeTest")
+$tests = @("ActionCatalogTest", "ActionDirectiveTest", "ActionSmokeTest", "EmptyStateSmokeTest", "CommandParseTest", "ContextSpeechTest", "MemoryTest", "AssistantPlanTest", "ScreenAwarenessTest", "WebSearchTest", "SmokeTest", "SettingsSmokeTest", "TodoSmokeTest", "ReminderSmokeTest", "DialogSmokeTest", "CountdownBubbleSmokeTest", "MemoryManagerSmokeTest", "UiScreensTest")
 if ($IncludeVoice) { $tests += @("VoiceSmokeTest", "IdleSpeechSmokeTest") }
 $results = @()
 foreach ($test in $tests) {
